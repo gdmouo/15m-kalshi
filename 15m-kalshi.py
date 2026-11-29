@@ -893,7 +893,7 @@ class LoopMachine:
                     self.review_bid(take_profit_percentage, stop_loss_percentage, bid, estimate)
                     fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent)
                     self.write_to_machine(f'{fill_count}')
-                    self.review_attempt(fill_count, side, limit, market_ticker)
+                    self.review_attempt(fill_count, side, bid, market_ticker)
                     self.write_to_machine(f'restarting on {intent}.')
                     intent = INTEND_BUY
                     continue
@@ -1064,7 +1064,7 @@ class LoopMachine:
         stop = original_price * (1 - sl)
         percent_change = ((bid/original_price) - 1)
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
-        self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f})')
+        self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
         self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
         if percent_change < 0:
             self.last_order_price_change.config(foreground="red")
