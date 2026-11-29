@@ -791,7 +791,7 @@ class LoopMachine:
             tp = Decimal(self.tp_entry.get()) / 100
             sl = Decimal(self.sl_entry.get()) / 100
 
-            if not all(v.is_finite() for v in (tp, sl)) or tp <= 0 or not 0 < sl < 1:
+            if not all(v.is_finite() for v in (tp, sl)) or tp <= 0 or not 0 < sl:
                 raise ValueError('tp and sl invalid.')
         except (InvalidOperation, ValueError):
             raise ValueError('tp and sl invalid.')
@@ -885,8 +885,7 @@ class LoopMachine:
                     self.write_to_machine(f'Intent: {intent}')
                     side, market_ticker = self.load_program_order_history()
                     self.write_to_machine(f'Market ticker: {market_ticker}')
-                    market_data, current_market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
-                    self.verify_current_market_match(current_market_ticker,market_ticker)
+                    market_data, _ = self.get_market_data_and_market_ticker(api, series_ticker)
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data)
@@ -915,10 +914,6 @@ class LoopMachine:
         market_data = markets[0]
         market_ticker = market_data['ticker']
         return market_data, market_ticker
-
-    def verify_current_market_match(self, current_market_ticker, market_ticker):
-        if current_market_ticker is not market_ticker:
-            raise MonitorStateError()
 
     def verify_market_positions(self, api, market_ticker, intent):
         positions = api.get_pages('/portfolio/positions', 'market_positions', {'ticker': market_ticker})
