@@ -50,12 +50,20 @@ files_dir = project_dir
 project_root = Path(__file__).resolve().parent
 
 SETTINGS_FILE = project_dir / "files/.kellykalshi_settings.json"
-LAST_ORDER_FILE = project_dir / "files/.kellykalshi_exit_state.json"
+
+MACHINE_A_SETTINGS_FILE = project_dir / "files/.machine_a_settings.json"
+MACHINE_A_ORDER_HISTORY_FILE = project_dir / "files/.machine_a_order_history.json"
+
+MACHINE_B_SETTINGS_FILE = project_dir / "files/.machine_b_settings.json"
+MACHINE_B_ORDER_HISTORY_FILE = project_dir / "files/.machine_b_order_history.json"
+
+MACHINE_C_SETTINGS_FILE = project_dir / "files/.machine_c_settings.json"
+MACHINE_C_ORDER_HISTORY_FILE = project_dir / "files/.machine_c_order_history.json"
+
+MACHINE_D_SETTINGS_FILE = project_dir / "files/.machine_d_settings.json"
+MACHINE_D_ORDER_HISTORY_FILE = project_dir / "files/.machine_d_order_history.json"
 
 KELLY_QUARTER_FRACTION = 0.25
-
-MONITOR_STATUS_1 = "MONITORING MARKET TO BUY"
-MONITOR_STATUS_2 = "MONITORING MARKET TO SELL"
 
 FILL_OR_KILL = "fill_or_kill"
 GOOD_TILL_CANCELED = "good_till_canceled"
@@ -68,6 +76,11 @@ SUPPORTED_CRYPTO = {
     'XRP': {'name': 'XRP', 'product': 'XRP-USD'},
 }
 
+INTEND_BUY = "buy"
+INTEND_SELL = "sell"
+SIDE_UP = "up"
+SIDE_DOWN = "down"
+
 def utc_datetime(value):
     if not value:
         return None
@@ -79,10 +92,16 @@ def utc_datetime(value):
 
 def market_price_cents(market, side):
     """Only executable ask quotes: never substitute last trade for an ask."""
-    value = market.get(f'{side}_ask_dollars')
+    
+    if side == SIDE_UP:
+        side_get = 'yes'
+    else:
+        side_get = 'no'
+
+    value = market.get(f'{side_get}_ask_dollars')
     if value not in (None, ''):
         return float(value) * 100
-    value = market.get(f'{side}_ask')
+    value = market.get(f'{side_get}_ask')
     if value not in (None, ''):
         return float(value)
     return None
@@ -125,12 +144,12 @@ class API:
         return response.json()
 
     def make_order(self, ticker, side, count, price, order_id, time_in_force, reduce_op):
-        yes_price = price if side == "yes" else Decimal("1") - price
+        up_price = price if side == SIDE_UP else Decimal("1") - price
         return self.request("POST", "/portfolio/events/orders", {
             "ticker": ticker,
-            "side": "bid" if side == "yes" else "ask",
+            "side": "bid" if side == SIDE_UP else "ask",
             "count": f"{count:.2f}",
-            "price": f"{yes_price:.4f}",
+            "price": f"{up_price:.4f}",
             "time_in_force": time_in_force,
             "reduce_only": reduce_op,
             "self_trade_prevention_type": "taker_at_cross",
@@ -189,7 +208,7 @@ class API:
     def executable_bid(self, ticker, side):
         data = self.get('/markets/' + ticker + '/orderbook')
         book = data.get('orderbook_fp', {})
-        rows = book.get('yes_dollars' if side == 'yes' else 'no_dollars', [])
+        rows = book.get('yes_dollars' if side == SIDE_UP else 'no_dollars', [])
         if not rows:
             return None, Decimal('0')
         price = max(Decimal(str(row[0])) for row in rows)
@@ -317,8 +336,8 @@ class MonteCarloEstimator:
         self.market_database = MarketData()
         self.rng = np.random.default_rng()
 
-    def estimate(self, market, side="yes"):
-        if side not in ("yes", "no"):
+    def estimate(self, market, side="up"):
+        if side not in ("up", "down"):
             raise ValueError("Invalid side.")
         stats = self.market_database.crypto_statistics(market)
         spot = stats["spot"]
@@ -372,7 +391,7 @@ class MonteCarloEstimator:
         else:
             raise ValueError("Invalid market direction.")
 
-        if side == "yes":
+        if side == "up":
             return float(p_yes)
 
         return float(1 - p_yes)
@@ -381,7 +400,7 @@ class ChanceEstimator:
     def estimate(self, market, side):
         market_database = MarketData()
         stats = market_database.crypto_statistics(market)
-        p = stats['p_yes'] if side == 'yes' else 1 - stats['p_yes']
+        p = stats['p_yes'] if side == SIDE_UP else 1 - stats['p_yes']
         return p
 
 class GARCHEstimator:
@@ -391,9 +410,9 @@ class GARCHEstimator:
         self.market_database = MarketData()
         self.rng = np.random.default_rng()
 
-    def estimate(self, market, side="yes"):
+    def estimate(self, market, side="up"):
 
-        if side not in ("yes", "no"):
+        if side not in ("up", "down"):
             raise ValueError("Invalid side.")
 
         stats = self.market_database.crypto_statistics(market)
@@ -517,7 +536,7 @@ class GARCHEstimator:
         p_yes = (wins + 0.5) / (self.simulations + 1)
 
         return float(
-            p_yes if side == "yes" else 1 - p_yes
+            p_yes if side == "up" else 1 - p_yes
         )
 
 class ForecastEstimator:
@@ -527,7 +546,7 @@ class ForecastEstimator:
         self.rng = np.random.default_rng()
 
     def estimate(self, market, side, minutes_ahead):
-        if side not in ("yes", "no"):
+        if side not in ("up", "down"):
             raise ValueError("Invalid side.")
 
         stats = self.market_database.crypto_statistics(market)
@@ -578,7 +597,7 @@ class ForecastEstimator:
 
         probabilities = 1 - cdf if direction == "above" else cdf
 
-        if side == "no":
+        if side == "down":
             probabilities = 1 - probabilities
 
         return float(np.mean(probabilities))
@@ -598,66 +617,53 @@ class MetricCalculator:
     def reset_data(self):
         self.percent_changes = deque(maxlen = 60)
 
-class LoopApp:
-    def __init__(self, root):
-        self.root = root
-        self.root.title('Crypto 15M Market Kalshi Bot')
-        self.root.state('zoomed')
-        self.root.minsize(680, 450)    
-        self.loop_thread = threading.Event() 
-        self.api = None
+class LoopMachine:
+    def __init__(self, root, panel, parent_app, settings_file_path, order_history_path):
+        self.loop_thread = threading.Event()
         self.loop_index = 0
         self.loop_running = False
-
-        self.last_order_market_ticker = ""
+        self.last_order_ticker = ""
         self.last_order_side = ""
         self.last_order_count = 0
         self.last_order_price = 0
-        self.last_order_id = ""
-
-        self.balance = 0
-        self.last_percent_change = None
+        self.panel = panel
+        self.root = root
+        self.last_order_percent_change = None
+        self.parent_app = parent_app
+        self.settings_file = settings_file_path
+        self.order_file = order_history_path
 
         self.build_ui()
+
         self.load_settings()
-        self.load_last_order()
+        #self.load_program_order_history()
+
+    def build_ui(self):
+        self.build_settings_ui()
+        self.build_last_order_view_ui()
+        self.build_machine_text_box_ui()
 
     def run_worker(self, job, success, error=None):
         def worker():
             try:
                 result = job()
             except Exception as exc:
-                self.root.after(0, lambda e=str(exc):
-                                (error(e) if error else self.send_error(e)))
+                self.root.after(0, lambda e=str(exc): (error(e)))
             else:
                 self.root.after(0, lambda result=result: success(result))
         threading.Thread(target=worker, daemon=True).start()
 
     def build_ui(self):
-        self.build_layout()
-        self.build_test()
-        self.build_extensions()
-        self.build_text_box()
-        self.build_auth()
-        self.build_position_monitor()
-        self.build_last_order_view()
+        self.build_settings_ui()
+        self.build_last_order_view_ui()
+        self.build_machine_text_box_ui()
 
-    def build_layout(self):
-        self.paned_window = ttk.PanedWindow(root, orient="horizontal")
-        self.paned_window.pack(fill="both", expand=True, padx=5, pady=5)
-        self.panel1 = ttk.Frame(self.paned_window)
-        self.panel2 = ttk.Frame(self.paned_window)
-        self.panel3 = ttk.Frame(self.paned_window)
-        self.paned_window.add(self.panel1, weight=1)
-        self.paned_window.add(self.panel2, weight=1) 
-
-    def build_test(self):
-        frame = ttk.LabelFrame(self.panel1, text='Execution settings', padding=10)
+    def build_settings_ui(self):
+        frame = ttk.LabelFrame(self.panel, text='Execution settings', padding=10)
         frame.pack(fill='x', pady=5)
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.execute_loop_button = ttk.Button(row, text='Execute', command=self.start_test_loop)
+        self.execute_loop_button = ttk.Button(row, text='Execute', command=self.toggle_execution_loop)
         self.execute_loop_button.pack(side='left')
-        #ttk.Label(row, text='Test label').pack(side='left', padx=12)
         ttk.Label(row, text='Run every: ').pack(side='left', padx=12)
         self.sec_entry = ttk.Entry(
                 row,
@@ -666,6 +672,7 @@ class LoopApp:
         self.sec_entry.pack(side='left', fill='x', expand=False)
         self.sec_entry.insert(0, '5')
         ttk.Label(row, text='seconds').pack(side='left', padx=12)
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='Balance minimum').pack(side='left')
         self.bal_min_entry = ttk.Entry(row, width=7)
         self.bal_min_entry.pack(side='left', padx=5)
@@ -673,11 +680,12 @@ class LoopApp:
         self.bal_max_entry = ttk.Entry(row, width=7)
         self.bal_max_entry.pack(side='left', padx=5)
 
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.monitor_side = tk.StringVar(value='buy')
-        self.button_one = ttk.Radiobutton(row, text='BUY', variable=self.monitor_side, value='buy',
+        self.button_one = ttk.Radiobutton(row, text='BUY', variable=self.monitor_side, value=INTEND_BUY,
                         command=None)
         self.button_one.pack(side='left', padx=5)
-        self.button_two = ttk.Radiobutton(row, text='SELL', variable=self.monitor_side, value='sell',
+        self.button_two = ttk.Radiobutton(row, text='SELL', variable=self.monitor_side, value=INTEND_SELL,
                         command=None)
         self.button_two.pack(side='left', padx=5)
 
@@ -696,7 +704,7 @@ class LoopApp:
         width=18
         )
         self.estimation_method_combo.pack(side="left")
-
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text="Kelly Fraction:", width=14).pack(side="left")
         self.kelly_fraction = tk.StringVar(value="Quarter (25%)")
         self.kelly_fraction_combo = ttk.Combobox(
@@ -711,7 +719,7 @@ class LoopApp:
         width=18
         )
         self.kelly_fraction_combo.pack(side="left")
-
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='Series ticker:', width = 14).pack(side='left')
         self.series_ticker_entry = tk.StringVar(value="KXBTC15M")
 
@@ -729,38 +737,29 @@ class LoopApp:
         )
         self.series_ticker_entry_combo.pack(side="left")
 
-    def build_extensions(self):
-        frame = ttk.LabelFrame(self.panel1, text='Extensions', padding=10)
-        frame.pack(fill='x', pady=5)
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        
-        self.enable_market_switching = tk.BooleanVar(value=False)
-        self.enable_market_switching_button = ttk.Checkbutton(row, text='Market switching',variable=self.enable_market_switching, onvalue=1, offvalue=0, command=None)
-        self.enable_market_switching_button.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x')
+        ttk.Label(row, text='Take profit %').pack(side='left')
+        self.tp_entry = ttk.Entry(row, width=7)
+        self.tp_entry.insert(0, '50')
+        self.tp_entry.pack(side='left', padx=5)
+        ttk.Label(row, text='Stop loss %').pack(side='left')
+        self.sl_entry = ttk.Entry(row, width=7)
+        self.sl_entry.insert(0, '50')
+        self.sl_entry.pack(side='left', padx=5)
 
-        self.use_updated_price = tk.BooleanVar(value=False)
-        self.use_updated_price_button = ttk.Checkbutton(row, text='Use updated price',variable=self.use_updated_price, onvalue=1, offvalue=0, command=None)
-        self.use_updated_price_button.pack(side='left')
-
-      #  self.enable_minute_checking = tk.BooleanVar(value=False)
-      #  self.enable_minute_checking_button = ttk.Checkbutton(row, text='Minute checking',variable=self.enable_minute_checking, onvalue=1, offvalue=0, command=None)
-      #  self.enable_minute_checking_button.pack(side='left')
-
-    def start_test_loop(self):
-        self.save_settings()
-
-        if not self.api:
-            self.send_error('Error: ', 'Not connected to API.')
+    def toggle_execution_loop(self):
+        self.save_settings_to_file()
+                
         try:
-            ticker, multiplier, tp, sl, api, bal_min, bal_max = self.get_loop_requirements()
+            ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent = self.get_execution_loop_param()
         except Exception as exc:
             self.send_error('Error: ', exc)
 
         if self.loop_running == True:
-            self.insert_request_text('loop running, stopping')
+            self.write_to_machine('Halting')
             self.loop_thread.set()
             self.loop_running = False
-            self.reenable_all_buttons()
+            self.reenable_all_ui_buttons()
             self.execute_loop_button.config(text="Execute")
             return
 
@@ -769,157 +768,93 @@ class LoopApp:
         try: 
             interval = Decimal(self.sec_entry.get().strip())
         except:
-            self.insert_request_text('Interval entered invalid, 5.0 automatically set.')
+            self.write_to_machine('Interval entered invalid, 5.0 automatically set.')
 
         self.loop_thread.clear()
         self.loop_running = True
-        self.disable_all_buttons()
-        self.execute_loop_button.config(text="Abort")
+        self.disable_all_ui_buttons()
+        self.execute_loop_button.config(text="Halt")
 
         def worker():
             try:
-                self.test_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, tp=tp, sl=sl, api=api, bal_min=bal_min, bal_max=bal_max)
+                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, take_profit_percentage=tp, stop_loss_percentage=sl, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method)
             except Exception as exc:
                 self.send_error('Error: ', exc)          
             finally:
                 self.loop_index = 0
                 self.loop_thread.set()
-                self.reenable_all_buttons()
+                self.reenable_all_ui_buttons()
                 self.execute_loop_button.config(text="Execute")
                 self.exit_running = False
                 self.root.after(0, lambda: None)
         threading.Thread(target=worker, daemon=True).start()
 
-    def disable_all_buttons(self):
-        self.sec_entry.configure(state='disabled')
-        self.private_key_path_entry.configure(state='disabled')
-        self.api_key_entry.configure(state='disabled')
-        self.connect_button.configure(state='disabled')
-        self.browse_button.configure(state='disabled')
-        self.environment_combo_box.configure(state='disabled')
-        self.kelly_fraction_combo.configure(state='disabled')
-        self.series_ticker_entry_combo.configure(state='disabled')
-        self.tp_entry.configure(state='disabled')
-        self.sl_entry.configure(state='disabled')
-        self.bal_max_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.button_one.configure(state='disabled')
-        self.button_two.configure(state='disabled')
-        self.estimation_method_combo.configure(state='disabled')
-        self.enable_market_switching_button.configure(state='disabled')
-        self.use_updated_price_button.configure(state='disabled')
+    def save_settings_to_file(self):
+        settings = {
+            "kelly_fraction": self.kelly_fraction.get(),
+            "min_bal": str(self.bal_min_entry.get().strip()),
+            "max_bal": str(self.bal_max_entry.get().strip()),
+            "tp_entry": str(self.tp_entry.get().strip()),
+            "sl_entry": str(self.sl_entry.get().strip()),
+            "estimation_method": str(self.estimation_method.get()),
+            "buy_or_sell": str(self.monitor_side.get()),
+            "series_ticker": str(self.series_ticker_entry.get()),
+        }
+
+        with open(self.settings_file, "w", encoding="utf-8") as file:
+            json.dump(settings, file, indent=4)
+
+    def load_settings(self):
+        if not self.settings_file.exists():
+            return
         
+        try:
+            with open(self.settings_file, "r", encoding="utf-8") as file:
+                settings = json.load(file)
 
-    def reenable_all_buttons(self):
-        self.sec_entry.configure(state='normal')
-        self.private_key_path_entry.configure(state='normal')
-        self.api_key_entry.configure(state='normal')
-        self.connect_button.configure(state='normal')
-        self.browse_button.configure(state='normal')
-        self.environment_combo_box.configure(state='normal')
-        self.kelly_fraction_combo.configure(state='normal')
-        self.series_ticker_entry_combo.configure(state='normal')
-        self.tp_entry.configure(state='normal')
-        self.sl_entry.configure(state='normal')
-        self.bal_max_entry.configure(state='normal')
-        self.bal_min_entry.configure(state='normal')
-        self.button_one.configure(state='normal')
-        self.button_two.configure(state='normal')
-        self.estimation_method_combo.configure(state='normal')
-        self.enable_market_switching_button.configure(state='normal')
-        self.use_updated_price_button.configure(state='normal')
-                
+            self.bal_min_entry.delete(0, tk.END)
+            self.bal_min_entry.insert(
+                0, settings.get("min_bal", "")
+            )
 
-    def test_loop(self, interval, series_ticker, multiplier, tp, sl, api, bal_min, bal_max):
-        self.insert_request_text(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, {(tp*100):.2f}% take profit, {(sl*100):.2f}% stop loss amount, ${bal_min:.2f} minimum, and ${bal_max:.2f} max.")
+            self.bal_max_entry.delete(0, tk.END)
+            self.bal_max_entry.insert(
+                0, settings.get("max_bal", "")
+            )
 
-        ticker = series_ticker
-        enable_market_switching = self.enable_market_switching.get()
-       # enable_minute_checking = self.enable_minute_checking.get()
+            self.tp_entry.delete(0, tk.END)
+            self.tp_entry.insert(
+                0, settings.get("tp_entry", "")
+            )
 
-        if self.monitor_side.get() == 'buy':
-            loop_state = MONITOR_STATUS_1
-        else:
-            if self.load_last_order():
-                loop_state = MONITOR_STATUS_2
-                self.insert_request_text(f"Retrieved order with ticker {self.last_order_market_ticker} on side {self.last_order_side}. Proceeding to monitor to sell.")
-            else:
-                raise ValueError('Last order not found, cannot start with monitoring to sell.')
+            self.sl_entry.delete(0, tk.END)
+            self.sl_entry.insert(
+                0, settings.get("sl_entry", "")
+            )
 
-        while not self.loop_thread.wait(interval):
-            self.insert_request_text(f'{loop_state} in {ticker}')
+            series_ticker = settings.get("series_ticker")
+            if series_ticker in ("KXBTC15M",
+                                    "KXETH15M","KXSOL15M",
+                                    "KXXRP15M"):
+                self.series_ticker_entry.set(series_ticker)
 
-            try:
-                self.update_on_loop(api)
-            except Exception as exc:
-                self.insert_request_text(str(exc))
-                continue
+            self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
 
-            self.validate_balance(bal_min,bal_max)
+            estimation_method = settings.get("estimation_method")
+            if estimation_method in ("Standard Logistical", "Monte Carlo", "Garche"):
+                self.estimation_method.set(estimation_method)
 
-            if loop_state == MONITOR_STATUS_1:
-                try:
-                    market_data, market_ticker = self.get_market_data_and_ticker(api, ticker)
-                    self.check_minutes(market_data)
-                    self.validate_market_for_monitoring(api, market_ticker)
-                    yes_estimate = self.get_side_win_estimates(market_data)
-                    yes_price_cents = self.get_contract_price_cents(market_data)
-                    wager, limit, side = self.get_preferred_side_wager(yes_estimate, yes_price_cents, self.balance, multiplier)
-                    count, limit, fee = self.get_contract_count_limit_and_fee(wager, limit)
-                    estimated_total = count * (limit + fee) 
-                    self.verify_balance(api, market_ticker, estimated_total)
-                    fill_count, client_order_id = self.attempt_order(api, market_data, side, market_ticker, count, limit)
-                    self.review_order(fill_count, side, limit, client_order_id, market_ticker)
-                    self.insert_request_text('Switching loop state to monitor order...')
-                    loop_state = MONITOR_STATUS_2
-         
-                except ChangeMarketError as ch:
-                    if enable_market_switching: 
-                        ticker = self.switch_markets(ticker)
-                    continue
-                except Exception as exc:
-                    self.insert_request_text(str(exc) + ' Restarting.')
-                    continue
+            kelly_fraction = settings.get("kelly_fraction")
+            if kelly_fraction in ("Quarter (25%)", "Half (50%)", "Full (100%)"):
+                self.kelly_fraction.set(kelly_fraction)
 
-                continue
-            else:
-                order_side = self.last_order_side
-                market_ticker = self.last_order_market_ticker
+        except (OSError, ValueError) as exc:
+            self.send_error('Error: ',exc)
 
-                if market_ticker is None or order_side is None:
-                    self.insert_request_text('No market ticker or order side found. Restarting loop at monitor for purchase state.')
-                    loop_state = MONITOR_STATUS_1
-                    continue
-
-                try:
-                    self.validate_market_for_positions(api, market_ticker)
-                    market_data, second_state_market_ticker = self.get_market_data_and_ticker(api, ticker)
-                    if second_state_market_ticker != market_ticker:
-                        self.insert_request_text('Current market does not match market purchased order on. Restarting with MONITOR_STATUS_1.')
-                        loop_state = MONITOR_STATUS_1
-                        continue
-                    yes_estimate = self.get_side_win_estimates(market_data)
-                    if order_side == 'yes':
-                        self.insert_request_text(f"Up win estimate: {(yes_estimate * 100):.2f}%")           
-                    else:
-                        self.insert_request_text(f"Down win estimate: {((1 - yes_estimate) * 100):.2f}%")
-                    bid, qty = self.get_current_bid(api, market_ticker, order_side)
-                    self.review_bid(tp, sl, bid)
-                    fill_count = self.attempt_sell(api,order_side,market_ticker,bid,qty,market_data)
-                    self.review_sell(fill_count, qty)
-                except MonitorStateError as mon:
-                    self.insert_request_text(str(mon) + ' Restarting with MONITOR_STATUS_1.')
-                    loop_state = MONITOR_STATUS_1
-                    continue
-                except Exception as exc:
-                    self.insert_request_text(str(exc) + ' Restarting.')
-                    continue
-
-                continue
-
-    def get_loop_requirements(self):
-        api = self.api
+    def get_execution_loop_param(self):
+        if not self.parent_app.api:
+            self.send_error('Error: ', 'Not connected to API.')
+        api = self.parent_app.api
         ticker = self.series_ticker_entry.get().strip()
 
         if not ticker:
@@ -944,7 +879,7 @@ class LoopApp:
         except (InvalidOperation, ValueError):
             raise ValueError('tp and sl invalid.')
 
-        balance = Decimal(self.balance)
+        balance = Decimal(self.parent_app.balance)
 
         try: 
             bal_min = Decimal(str(self.bal_min_entry.get().strip()))
@@ -955,26 +890,426 @@ class LoopApp:
         if not all(v.is_finite() for v in (bal_min, bal_max)) or not bal_min < balance or not bal_max > balance:
             raise ValueError('bal_min and bal_max invalid.')
 
-        return ticker, multiplier, tp, sl, api, bal_min, bal_max
-        
-    def update_on_loop(self, api):
-        self.refresh_balance(api)
+        estimation_method = self.estimation_method.get()
 
-    def build_text_box(self):
-        frame = ttk.LabelFrame(self.panel2, text='Process text', padding=10)
+        starting_intent = self.monitor_side.get()
+
+        return ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent
+
+    def reenable_all_ui_buttons(self):
+        self.sec_entry.configure(state='normal')
+        self.kelly_fraction_combo.configure(state='normal')
+        self.series_ticker_entry_combo.configure(state='normal')
+        self.tp_entry.configure(state='normal')
+        self.sl_entry.configure(state='normal')
+        self.bal_max_entry.configure(state='normal')
+        self.bal_min_entry.configure(state='normal')
+        self.button_one.configure(state='normal')
+        self.button_two.configure(state='normal')
+        self.estimation_method_combo.configure(state='normal')
+
+    def disable_all_ui_buttons(self):
+        self.sec_entry.configure(state='disabled')
+        self.kelly_fraction_combo.configure(state='disabled')
+        self.series_ticker_entry_combo.configure(state='disabled')
+        self.tp_entry.configure(state='disabled')
+        self.sl_entry.configure(state='disabled')
+        self.bal_max_entry.configure(state='disabled')
+        self.bal_min_entry.configure(state='disabled')
+        self.bal_min_entry.configure(state='disabled')
+        self.button_one.configure(state='disabled')
+        self.button_two.configure(state='disabled')
+        self.estimation_method_combo.configure(state='disabled')
+
+    def execution_loop(self, interval, series_ticker, 
+                       multiplier, take_profit_percentage, stop_loss_percentage, 
+                       api, minimum_balance, maximum_balance, starting_intent,
+                       estimation_method):
+        intent = starting_intent
+
+        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, {(take_profit_percentage*100):.2f}% take profit, {(stop_loss_percentage*100):.2f}% stop loss amount, ${minimum_balance:.2f} minimum, and ${maximum_balance:.2f} max.")
+
+        while not self.loop_thread.wait(interval):
+            if Decimal(self.parent_app.balance) <= minimum_balance or (Decimal(self.parent_app.balance) >= maximum_balance):
+                return
+
+            if intent == INTEND_BUY:
+                try:
+                    self.write_to_machine(f'Intent: {intent}')
+                    market_data, market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
+                    self.write_to_machine(f'Market ticker: {market_ticker}')
+                    self.verify_market_positions(api,market_ticker,intent)
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data)
+                    self.write_to_machine(f'UP win estimate: {up_estimate:.2f}%; DOWN win estimate: {down_estimate:.2f}%')
+                    up_price, down_price = self.get_contract_price_in_cents(market_data)
+                    self.write_to_machine(f'UP price: ${(up_price / 100):.2f}; DOWN price ${(down_price / 100):.2f}')
+                    up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,self.parent_app.balance,multiplier)
+                    self.write_to_machine(f'UP wager: ${up_wager:.2f}; DOWN wager: ${down_wager:.2f}')
+                    wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price)
+                    self.write_to_machine(f'Wager: ${wager:.2f}; Limit: ${(limit/100):.2f}; Side: {side}')
+                    count, limit = self.get_contract_count(wager, limit)
+                    self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
+                    self.verify_index_balance(api, market_ticker, count * limit)
+                    self.write_to_machine("Balance verified.")
+                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent)
+                    self.write_to_machine(f'Fill count: {fill_count}')
+                    self.review_attempt(fill_count, side, limit, market_ticker)
+                    intent = INTEND_SELL
+                    continue
+                except Exception as exc:
+                    self.write_to_machine(f'{exc} Restarting.')
+                    continue
+                except ValueError as e:
+                    self.write_to_machine(f'{e} Restarting.')
+                    continue
+            else:
+                try:
+                    self.write_to_machine(f'Intent: {intent}')
+                    side, market_ticker = self.load_program_order_history()
+                    self.write_to_machine(f'Market ticker: {market_ticker}')
+                    market_data, current_market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
+                    #if current_market_ticker is not market_ticker:
+                    #    raise MonitorStateError()
+                    self.verify_market_positions(api, market_ticker,INTEND_SELL)
+                    bid, count = self.get_current_bid_and_count(api, market_ticker, side)
+                    self.review_bid(take_profit_percentage, stop_loss_percentage, bid)
+                    fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent)
+                    self.write_to_machine(f'{fill_count}')
+                    self.review_attempt(fill_count, side, limit, market_ticker)
+                    self.write_to_machine(f'restarting on {intent}.')
+                    intent = INTEND_BUY
+                    continue
+                except MonitorStateError:
+                    intent = INTEND_BUY
+                    self.write_to_machine(f'restarting on {intent}.')
+                    continue
+                except Exception as exc:
+                    self.write_to_machine(f'{exc} Restarting.')
+                    continue
+                except ValueError as e:
+                    self.write_to_machine(f'{e} Restarting.')
+                    continue
+        return
+
+    def get_market_data_and_market_ticker(self, api, series_ticker):
+        markets = api.markets(series_ticker)['markets']
+        market_data = markets[0]
+        market_ticker = market_data['ticker']
+        return market_data, market_ticker
+
+    def verify_market_positions(self, api, market_ticker, intent):
+        positions = api.get_pages('/portfolio/positions', 'market_positions', {'ticker': market_ticker})
+
+        position_present = False
+        for position in positions:
+            position_present = True
+            
+        if position_present == False:
+            if intent == INTEND_SELL:
+                #print("FJKWASJ")
+                raise MonitorStateError()
+            else:
+                return
+        else:
+            if intent == INTEND_BUY:
+                raise Exception("Order already exists.")
+
+        position = positions[0]
+        market_exposure = Decimal(str(position['market_exposure_dollars']))
+            
+        if market_exposure > 0.0:
+            if intent == INTEND_SELL:
+                return
+            else:
+                raise Exception()
+        else:
+            if intent == INTEND_SELL:
+                #print("WAA")
+                raise MonitorStateError()
+            else:
+                return
+        return
+
+    def get_win_estimates(self, estimation_method, market_data):
+        if (estimation_method == 'Standard Logistical'):
+            estimator = ChanceEstimator()
+        elif (estimation_method == 'Monte Carlo'):
+            estimator = MonteCarloEstimator()
+        else:
+            estimator = GARCHEstimator()
+
+        up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+
+        return up_win_estimate, 1 - up_win_estimate
+
+    def get_contract_price_in_cents(self, market_data):
+        up_price_cents = market_price_cents(market_data, SIDE_UP)
+        return up_price_cents, 100 - up_price_cents
+
+    def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier):
+        kelly_calculator = KellyCalculator()
+        kelly_up_wager = kelly_calculator.calculate(up_estimate, up_price, DEFAULT_FEE_CENTS, balance, multiplier)
+        kelly_down_wager = kelly_calculator.calculate(down_estimate, down_price, DEFAULT_FEE_CENTS, balance, multiplier)
+
+        return kelly_up_wager, kelly_down_wager
+
+    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price):
+        if (kelly_up_wager >= kelly_down_wager):
+            return kelly_up_wager, up_price, SIDE_UP
+        else:
+            return kelly_down_wager, down_price, SIDE_DOWN
+
+    def get_contract_count(self, selected_wager, selected_price):
+        wager = Decimal(selected_wager)
+        limit = Decimal(selected_price)
+        fee = Decimal(DEFAULT_FEE_CENTS)/100
+        
+        first_non_finite = next((value for value in (wager, limit, fee) if not value.is_finite()), None)
+        if first_non_finite is not None:
+            raise ValueError(f"Invalid value given: {first_non_finite}.")
+        if not (wager > 0 and 0 < limit < 100 and fee >= 0):
+            raise ValueError("Invalid value given.")
+        
+        quantized_limit = limit.quantize(Decimal("0.01"))
+        limit = quantized_limit / 100
+        limit = limit + fee
+        count = Decimal(wager / limit)
+
+        if count <= 0:
+            raise ValueError("Contract count < 1.")
+
+        if (limit < 0.08) or (limit > 0.93):
+            raise ValueError("Limit < 0.08.")
+
+        return count, limit
+
+    def verify_index_balance(self, api, market_ticker, estimated_total):
+        self.write_to_machine("Checking for sufficient funds in index...")
+        index = api.market(market_ticker)["exchange_index"] 
+        data = api.get(f"/portfolio/balance?subaccount=0&exchange_index={index}")
+        breakdown = {row["exchange_index"]: Decimal(row["balance"]) for row in data.get("balance_breakdown", [])}
+        index_balance = Decimal(data["balance_dollars"])
+        required = estimated_total
+        shortfall = (required - index_balance).quantize(Decimal("0.0001"), rounding=ROUND_UP)
+        candidates = [(amount, source) for source, amount in breakdown.items() if source != index and amount >= shortfall]
+        _, source = max(candidates)
+        transfer_id = str(uuid4())
+
+        if index_balance < estimated_total:
+            self.write_to_machine("Initiating transfer...")
+            api.transfer_between_indexes(source, index, shortfall, transfer_id)
+            self.write_to_machine("Transferred.")
+        else:
+            self.write_to_machine("Sufficient funds held. Proceeding...")
+        return
+
+    def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent):
+        client_order_id = str(uuid4()) 
+        #updated_limit = market_price_cents(market_data, selected_side)
+        #updated_limit = Decimal(updated_limit)
+        #updated_price = updated_limit / 100
+
+        side = selected_side
+
+        #if abs(Decimal(updated_price)-Decimal(selected_limit)) < 0.1:
+        #    limit = updated_price
+        #else:
+        #    limit = selected_limit
+
+        limit = selected_limit
+
+        if intent == INTEND_SELL:
+            side = "down" if selected_side == "up" else "down"
+            limit = Decimal("1") - limit
+
+        order_result = api.make_order(market_ticker, side, count, limit, client_order_id, IMMEDIATE_OR_CANCEL, False)
+
+        return Decimal(str(order_result['fill_count']))
+
+    def review_attempt(self, fill_count, selected_side, selected_limit, market_ticker):
+        if not (fill_count > 0.0):
+            raise Exception('Failed to buy.')
+
+        self.save_program_order_history(selected_side, selected_limit, fill_count, market_ticker)
+        return
+
+    def get_current_bid_and_count(self, api, market_ticker, side_to_sell):
+        count = Decimal(str(self.last_order_count))
+        bid, liquidity = api.executable_bid(market_ticker, side_to_sell)
+
+        if bid is None:
+            raise Exception("Monitoring: no executable bid.")
+
+        sellable_qty = min(count, liquidity).quantize(Decimal('0.01'), rounding='ROUND_DOWN')
+
+        if sellable_qty <= 0:
+            raise Exception(f'Liquidity conflict in bid. Continuing. Count is {count} and liquidity is {liquidity}.')
+    
+        return bid, sellable_qty
+
+    def review_bid(self, tp, sl, bid):
+        original_price = Decimal(str(self.last_order_price))
+        target = original_price * (1 + tp)
+        stop = original_price * (1 - sl)
+        percent_change = ((bid/original_price) - 1)
+        #ercent_change = Decimal(percent_change)
+        # metric_calculator.add_data(percent_change)
+        # std = metric_calculator.get_std()
+        # self.insert_request_text(f'Percent change std: {std}')
+        self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
+        self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f})')
+        if percent_change < 0:
+            self.last_order_price_change.config(foreground="red")
+        else:
+            self.last_order_price_change.config(foreground="green")
+        if stop < bid < target:
+            raise Exception(f'Holding.')
+
+    def save_program_order_history(self, side, price, count, market):
+        last_order = {
+            "side": str(side),
+            "price": str(price),
+            "count": str(count),
+            "market": str(market),
+        }
+
+        with open(self.order_file, "w", encoding="utf-8") as file:
+            json.dump(last_order, file, indent=4)
+
+    def load_program_order_history(self):
+        if not self.order_file.exists(): 
+            return None, None
+
+        try:
+            with open(self.order_file, "r", encoding="utf-8") as file:
+                last_order_file = json.load(file)
+
+            self.last_order_side = last_order_file.get("side", "")
+            self.last_order_market_ticker = last_order_file.get("market", "")
+            self.last_order_count = last_order_file.get("count", "")
+            self.last_order_price = last_order_file.get("price", "")
+
+            self.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
+            self.last_order_price_label.config(text=f"Price: {last_order_file.get("price", "")}")
+            self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")}")
+            self.last_order_market_label.config(text=f"Ticker: {last_order_file.get("market", "")}")
+
+            return self.last_order_side, self.last_order_market_ticker
+        except (OSError, ValueError) as exc:
+            return None,None
+    
+    def build_last_order_view_ui(self):
+        frame = ttk.LabelFrame(self.panel, text='View last order (Made in program)', padding=10)
+        frame.pack(fill='x', pady=5)
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.last_order_side_label = ttk.Label(row, text='Side: -')
+        self.last_order_side_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.last_order_price_label = ttk.Label(row, text='Contract price: -')
+        self.last_order_price_label.pack(side='left')
+        self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
+        self.last_order_price_change.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.last_order_count_label = ttk.Label(row, text='Count: -')
+        self.last_order_count_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.last_order_market_label = ttk.Label(row, text='Ticker: -')
+        self.last_order_market_label.pack(side='left')
+    
+    def build_machine_text_box_ui(self):
+        frame = ttk.LabelFrame(self.panel, text='Process text', padding=10)
         frame.pack(fill='x', pady=7)
         row = ttk.Frame(frame); row.pack(fill='x')
         self.app_text = tk.Text(row, height=70)
         self.app_text.pack(fill='both', expand=True)
-    
-    def set_request_text(self, text):
-        self.app_text.configure(state='normal')
-        self.app_text.delete('1.0', tk.END)
-        self.app_text.insert('1.0', text)
 
-    def insert_request_text(self, text):
+    def write_to_machine(self, text):
         self.app_text.configure(state='normal')
         self.app_text.insert(1.0, f'[{dt.datetime.now(dt.timezone.utc)}] {text}\n')
+
+    def send_error(self, head, text):
+        self.write_to_machine(text)
+        messagebox.showinfo(head, text)
+        raise ValueError(text)
+
+class MonitorStateError(Exception):
+    """Raised when state 2 call results in an error indicating wrong state choice."""
+    pass
+
+class ChangeMarketError(Exception):
+    pass
+
+class LoopApp:
+    def __init__(self, root):
+        self.root = root
+        self.root.title('Crypto 15M Market Kalshi Bot')
+        self.root.state('zoomed')
+        self.root.minsize(680, 450)    
+        self.api = None
+        self.balance = 0
+
+        self.refresh_thread = threading.Event()
+        self.refresh_running = False
+
+        self.build_ui()
+
+        self.machine_a = LoopMachine(root, self.panel2, self, MACHINE_A_SETTINGS_FILE, MACHINE_A_ORDER_HISTORY_FILE)
+        self.machine_b = LoopMachine(root, self.panel3, self, MACHINE_B_SETTINGS_FILE, MACHINE_B_ORDER_HISTORY_FILE)
+        self.machine_c = LoopMachine(root, self.panel4, self, MACHINE_C_SETTINGS_FILE, MACHINE_C_ORDER_HISTORY_FILE)
+        self.machine_d = LoopMachine(root, self.panel5, self, MACHINE_D_SETTINGS_FILE, MACHINE_D_ORDER_HISTORY_FILE)
+
+        self.load_settings()
+
+    def run_worker(self, job, success, error=None):
+        def worker():
+            try:
+                result = job()
+            except Exception as exc:
+                self.root.after(0, lambda e=str(exc):
+                                (error(e) if error else self.send_error(e)))
+            else:
+                self.root.after(0, lambda result=result: success(result))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def build_ui(self):
+        self.build_layout()
+        self.build_auth()
+
+    def build_layout(self):
+        self.paned_window = ttk.PanedWindow(root, orient="horizontal")
+        self.paned_window.pack(fill="both", expand=True, padx=5, pady=5)
+        self.panel1 = ttk.Frame(self.paned_window)
+        self.panel2 = ttk.Frame(self.paned_window)
+        self.panel3 = ttk.Frame(self.paned_window)
+        self.panel4 = ttk.Frame(self.paned_window)
+        self.panel5 = ttk.Frame(self.paned_window)
+        self.paned_window.add(self.panel1, weight=1)
+        self.paned_window.add(self.panel2, weight=1)
+        self.paned_window.add(self.panel3, weight=1)
+        self.paned_window.add(self.panel4, weight=1)
+        self.paned_window.add(self.panel5, weight=1)
+
+    def start_refresh(self, api):
+        self.refresh_running = True
+
+        def worker():
+            try:
+                self.refresh_loop(api, 5)
+            except Exception as exc:
+                self.send_error('Error: ', exc)          
+            finally:
+                self.refresh_thread.set()
+                self.refresh_running = False
+                self.root.after(0, lambda: None)
+        threading.Thread(target=worker, daemon=True).start()
+
+    def refresh_loop(self, api, interval):
+        while not self.refresh_thread.wait(interval):
+            try:
+                self.refresh_balance(api)
+            except Exception:
+                continue
+            continue
 
     def build_auth(self):
         frame = ttk.LabelFrame(self.panel1, text='Kalshi API connection', padding=10)
@@ -1021,12 +1356,15 @@ class LoopApp:
         def success(result):
             self.api = result
             self.api_connection_label.config(text='Connected')
-            self.insert_request_text('Connected to API.')
+            self.save_settings()
+            if self.refresh_running == False:
+                self.start_refresh(self.api)
         self.run_worker(job, success,
                         lambda error: (self.api_connection_label.config(text='Not connected'),
                                         self.send_error('Error: ', error)))
 
     def refresh_balance(self, api):
+        #
         balance = api.get('/portfolio/balance')['balance'] / 100
         if not balance:
             raise ValueError('Balance cannot be retrieved')
@@ -1039,16 +1377,6 @@ class LoopApp:
                 "kalshi_api_key": self.api_key_entry.get().strip(),
                 "pem_path": self.private_key_path_entry.get().strip(),
                 "environment": self.environment.get(),
-                "kelly_fraction": self.kelly_fraction.get(),
-                "min_bal": str(self.bal_min_entry.get().strip()),
-                "max_bal": str(self.bal_max_entry.get().strip()),
-                "tp_entry": str(self.tp_entry.get().strip()),
-                "sl_entry": str(self.sl_entry.get().strip()),
-                "enable_market_switching": self.enable_market_switching.get(),
-                "estimation_method": str(self.estimation_method.get()),
-                "buy_or_sell": str(self.monitor_side.get()),
-                "series_ticker": str(self.series_ticker_entry.get()),
-                "use_updated_price":self.use_updated_price.get(),
             }
     
             with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
@@ -1063,49 +1391,9 @@ class LoopApp:
             with open(SETTINGS_FILE, "r", encoding="utf-8") as file:
                 settings = json.load(file)
 
-            self.bal_min_entry.delete(0, tk.END)
-            self.bal_min_entry.insert(
-                0, settings.get("min_bal", "")
-            )
-
-            self.bal_max_entry.delete(0, tk.END)
-            self.bal_max_entry.insert(
-                0, settings.get("max_bal", "")
-            )
-
-            self.tp_entry.delete(0, tk.END)
-            self.tp_entry.insert(
-                0, settings.get("tp_entry", "")
-            )
-
-            self.sl_entry.delete(0, tk.END)
-            self.sl_entry.insert(
-                0, settings.get("sl_entry", "")
-            )
-
-            series_ticker = settings.get("series_ticker")
-            if series_ticker in ("KXBTC15M",
-                                    "KXETH15M","KXSOL15M",
-                                    "KXXRP15M"):
-                self.series_ticker_entry.set(series_ticker)
-
             environment = settings.get("environment")
             if environment in ("Demo", "Production"):
                 self.environment.set(environment)
-
-            self.enable_market_switching.set(settings.get("enable_market_switching", False))
-
-            self.use_updated_price.set(settings.get("use_updated_price",False))
-
-            self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
-
-            estimation_method = settings.get("estimation_method")
-            if estimation_method in ("Standard Logistical", "Monte Carlo", "Garche"):
-                self.estimation_method.set(estimation_method)
-
-            kelly_fraction = settings.get("kelly_fraction")
-            if kelly_fraction in ("Quarter (25%)", "Half (50%)", "Full (100%)"):
-                self.kelly_fraction.set(kelly_fraction)
 
             self.api_key_entry.delete(0, tk.END)
             self.api_key_entry.insert(
@@ -1121,23 +1409,8 @@ class LoopApp:
             self.send_error('Error: ',exc)
 
     def send_error(self, head, text):
-        self.insert_request_text(text)
         messagebox.showinfo(head, text)
         raise ValueError(text)
-
-    def build_position_monitor(self):
-        frame = ttk.LabelFrame(self.panel1, text='Monitor order', padding=10)
-        frame.pack(fill='x', pady=10)
-
-        row = ttk.Frame(frame); row.pack(fill='x')
-        ttk.Label(row, text='Take profit %').pack(side='left')
-        self.tp_entry = ttk.Entry(row, width=7)
-        self.tp_entry.insert(0, '50')
-        self.tp_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Stop loss %').pack(side='left')
-        self.sl_entry = ttk.Entry(row, width=7)
-        self.sl_entry.insert(0, '50')
-        self.sl_entry.pack(side='left', padx=5)
 
     def browse_pem(self):
         path = filedialog.askopenfilename(
@@ -1147,463 +1420,6 @@ class LoopApp:
         if path:
             self.private_key_path_entry.delete(0, "end")
             self.private_key_path_entry.insert(0, path)
-
-    def build_last_order_view(self):
-        frame = ttk.LabelFrame(self.panel1, text='View last order (Made in program)', padding=10)
-        frame.pack(fill='x', pady=5)
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        
-        self.last_client_order_id_label = ttk.Label(row, text='Client order ID: -')
-        self.last_client_order_id_label.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_side_label = ttk.Label(row, text='Side: -')
-        self.last_order_side_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_price_label = ttk.Label(row, text='Contract price: -')
-        self.last_order_price_label.pack(side='left')
-        self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
-        self.last_order_price_change.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_count_label = ttk.Label(row, text='Count: -')
-        self.last_order_count_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_market_label = ttk.Label(row, text='Ticker: -')
-        self.last_order_market_label.pack(side='left')
-
-    def save_last_order(self, client_id, side, price, count, market):
-        last_order = {
-            "client_id": str(client_id),
-            "side": str(side),
-            "price": str(price),
-            "count": str(count),
-            "market": str(market),
-        }
-
-        with open(LAST_ORDER_FILE, "w", encoding="utf-8") as file:
-            json.dump(last_order, file, indent=4)
-
-    def load_last_order(self):
-        if not LAST_ORDER_FILE.exists(): 
-            return False
-
-        try:
-            with open(LAST_ORDER_FILE, "r", encoding="utf-8") as file:
-                last_order_file = json.load(file)
-
-            self.last_order_side = last_order_file.get("side", "")
-            self.last_order_market_ticker = last_order_file.get("market", "")
-            self.last_order_count = last_order_file.get("count", "")
-            self.last_order_price = last_order_file.get("price", "")
-            self.last_order_id = last_order_file.get("client_id", "")
-
-            self.last_client_order_id_label.config(text=f"Client ID: {last_order_file.get("client_id", "")}")
-            self.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
-            self.last_order_price_label.config(text=f"Price: {last_order_file.get("price", "")}")
-            self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")}")
-            self.last_order_market_label.config(text=f"Ticker: {last_order_file.get("market", "")}")
-
-            return True
-        except (OSError, ValueError) as exc:
-            return False
-
-    def validate_balance(self, bal_min, bal_max):
-        check_balance = Decimal(self.balance)
-        self.insert_request_text(f"Current balance received: ${check_balance:.2f}") 
-        
-        if (check_balance <= bal_min):
-            self.insert_request_text(f"Balance {check_balance} falls under minimum of ${bal_min:.2f}, aborting.")
-            return
-        if (check_balance >= bal_max):
-            self.insert_request_text(f"Balance {check_balance} above maximum of ${bal_max:.2f}, aborting.")
-            return
-
-    def get_market_data_and_ticker(self, api, series_ticker):
-        markets = api.markets(series_ticker)
-        markets_data = markets['markets']
-        market_data = markets_data[0]
-        market_ticker = market_data['ticker'] #market_ticker, #actual_market, 
-        return market_data, market_ticker
-
-    def check_minutes(self, market_data):
-        minutes_remaining = self.get_minutes_remaining(market_data)
-        if (minutes_remaining < 1): 
-            #self.print_cat()
-            self.insert_request_text(f'{minutes_remaining:.2f} minutes left. Do not buy anything.')
-            choices = ["(˶ˆᗜˆ˵)", "o3<", "(｡· ⩊ ·｡) ?", "mrp", "mreow", "(˶>⩊<˶)", "GRRF", "WUF", "BLERK!", "HONLK", "ฅ(•ㅅ•❀)ฅ ", "( • ⩊ • ) ", "   ᓚ₍⑅^..^₎♡"]
-            random_item = random.choice(choices)
-            self.insert_request_text(f'{random_item}')
-            return ValueError("Nya")
-
-    def validate_market_for_monitoring(self, api, market_ticker):
-        orders = api.get_pages('/portfolio/orders', 'orders', {'ticker': market_ticker})
-
-        #maybe check for positions later too
-        for order in orders:
-            if Decimal(str(order['fill_count_fp'])) > Decimal(0.0):
-                self.insert_request_text("Orders already made in market, waiting for new market.")
-                raise ChangeMarketError("EXC")
-                
-    def get_contract_price_cents(self, market_data):
-        up_price_cents = market_price_cents(market_data, 'yes') #used #in 100s
-        self.insert_request_text(f"UP contract price: ${(up_price_cents / 100):.2f}.")
-        return up_price_cents
-
-    def get_side_win_estimates(self, market_data):
-        estimation_method = str(self.estimation_method.get())
-
-        if (estimation_method == 'Standard Logistical'):
-            estimator = ChanceEstimator()
-        elif (estimation_method == 'Monte Carlo'):
-            estimator = MonteCarloEstimator()
-        else:
-            estimator = GARCHEstimator()
-
-        up_win_estimate = estimator.estimate(market_data,'yes')
-        #self.insert_request_text(f"Up win estimate: {(up_win_estimate * 100):.2f}%")
-        
-        return up_win_estimate
-
-    def get_preferred_side_wager(self, up_win_estimate, up_price_cents, balance, multiplier):
-        kelly_calculator = KellyCalculator()
-        down_win_estimate = 1 - up_win_estimate
-        down_price_cents = 100 - up_price_cents
-        kelly_up_wager = kelly_calculator.calculate(up_win_estimate, up_price_cents, DEFAULT_FEE_CENTS, balance, multiplier)
-        kelly_down_wager = kelly_calculator.calculate(down_win_estimate, down_price_cents, DEFAULT_FEE_CENTS, balance, multiplier)
-
-        self.insert_request_text(f"Kelly up wager in dollars: ${kelly_up_wager:.2f}")
-        self.insert_request_text(f"Kelly down wager in dollars: ${kelly_down_wager:.2f}")
-
-        if (kelly_up_wager >= kelly_down_wager):
-            preferred_wager = kelly_up_wager
-            preferred_limit = up_price_cents 
-            preferred_side = 'yes' 
-        else:
-            preferred_wager = kelly_down_wager 
-            preferred_limit = down_price_cents 
-            preferred_side = 'no' 
-        side_in_text = 'up' if preferred_side == 'yes' else 'down' 
-        self.insert_request_text(f"Preferred wager: ${preferred_wager:.2f}, side: {side_in_text}")
-        return preferred_wager, preferred_limit, preferred_side
-
-    def get_contract_count_limit_and_fee(self, preferred_wager, preferred_limit): 
-        wager = Decimal(preferred_wager)
-        limit = Decimal(preferred_limit)
-        fee = Decimal(DEFAULT_FEE_CENTS)/100
-        first_non_finite = next((value for value in (wager, limit, fee) if not value.is_finite()), None)
-        if first_non_finite is not None:
-            raise ValueError(f"Invalid value given: {first_non_finite}.")
-        if not (wager > 0 and 0 < limit < 100 and fee >= 0):
-            raise ValueError("Invalid value given.")
-        quantized_limit = limit.quantize(Decimal("0.01"))
-        limit = quantized_limit / 100
-        count = Decimal(wager / (limit + fee))
-
-
-        #if count < 1:
-        #    raise ValueError("Contract count < 1.")
-
-        if (limit < 0.08) or (limit > 0.93):
-            raise ValueError("Limit < 0.08.")
-
-        return count, limit, fee
-
-    def verify_balance(self, api, market_ticker, estimated_total):
-        self.insert_request_text("Checking for sufficient funds in index...")
-        index = api.market(market_ticker)["exchange_index"] 
-        data = api.get(f"/portfolio/balance?subaccount=0&exchange_index={index}")
-        breakdown = {row["exchange_index"]: Decimal(row["balance"]) for row in data.get("balance_breakdown", [])}
-        balance = Decimal(data["balance_dollars"])
-        required = estimated_total
-        shortfall = (required - balance).quantize(Decimal("0.0001"), rounding=ROUND_UP)
-        candidates = [(amount, source) for source, amount in breakdown.items() if source != index and amount >= shortfall]
-        _, source = max(candidates)
-        transfer_id = str(uuid4())
-
-        if balance < estimated_total:
-            self.insert_request_text("Initiating transfer...")
-            api.transfer_between_indexes(source, index, shortfall, transfer_id)
-            self.insert_request_text("Transferred.")
-        else:
-            self.insert_request_text("Sufficient funds held. Proceeding...")
-
-    def attempt_order(self, api, market_data, preferred_side, market_ticker, count, preferred_limit):
-        side_in_text = 'up' if preferred_side == 'yes' else 'down' #used
-        self.insert_request_text(f"Attempting purchase of {count:.2f} {side_in_text} contracts priced at {preferred_limit} cents each.")
-        client_order_id = str(uuid4()) 
-        updated_limit = market_price_cents(market_data, preferred_side)
-        updated_limit = Decimal(updated_limit)
-        updated_price = updated_limit / 100
-        if self.use_updated_price is True:
-            self.insert_request_text(f"Updated price: ${updated_price:.2f}. Using updated price limit of ${(updated_price):.2f}.") 
-            limit = updated_price
-        else:
-            self.insert_request_text(f"Updated price: ${updated_price:.2f}. Using original limit of ${(preferred_limit):.2f}.") 
-            limit = preferred_limit
-
-        order_result = api.make_order(market_ticker, preferred_side, count, limit, client_order_id, IMMEDIATE_OR_CANCEL, False)
-
-        return Decimal(str(order_result['fill_count'])), client_order_id
-
-    def review_order(self, fill_count, preferred_side, preferred_limit, client_order_id, market_ticker):
-        if not (fill_count > 0.0):
-            raise ValueError('Failed to buy.')
-        else:     
-            side_in_text = 'up' if preferred_side == 'yes' else 'down'                
-            self.insert_request_text(f"Purchased {fill_count} {side_in_text} contracts.")
-
-        self.save_last_order(client_order_id, preferred_side, preferred_limit, fill_count, market_ticker)
-        self.load_last_order()
-
-    def validate_market_for_positions(self, api, market_ticker):
-        positions = api.get_pages('/portfolio/positions', 'market_positions', {'ticker': market_ticker})
-        position_present = False
-        for position in positions:
-            position_present = True
-            
-        if not position_present:
-            raise MonitorStateError('Market does not contain any unsettled positions.')
-
-        position = positions[0]
-
-        market_exposure = Decimal(str(position['market_exposure_dollars'])) 
-        if market_exposure <= 0.0:
-            raise MonitorStateError(f'{market_exposure:.2f} left.')
-            
-        self.insert_request_text('Valid unsettled positions found. Proceeding...')
-        self.insert_request_text(f'Monitoring {self.last_order_id}')
-
-    def get_current_bid(self, api, market_ticker, side_to_sell):
-        count = Decimal(str(self.last_order_count))
-        bid, liquidity = api.executable_bid(market_ticker, side_to_sell)
-
-        if bid is None:
-            raise ValueError("Monitoring: no executable bid.")
-
-        sellable_qty = min(count, liquidity).quantize(Decimal('0.01'), rounding='ROUND_DOWN')
-
-        if sellable_qty <= 0:
-            raise ValueError(f'Liquidity conflict in bid. Continuing. Count is {count} and liquidity is {liquidity}.')
-    
-        return bid, sellable_qty
-
-    def review_bid(self, tp, sl, bid):
-        original_price = Decimal(str(self.last_order_price))
-        target = original_price * (1 + tp)
-        stop = original_price * (1 - sl)
-        percent_change = ((bid/original_price) - 1)
-        #ercent_change = Decimal(percent_change)
-       # metric_calculator.add_data(percent_change)
-       # std = metric_calculator.get_std()
-       # self.insert_request_text(f'Percent change std: {std}')
-        self.insert_request_text(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
-        self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f})')
-        
-        if stop < bid < target:
-            raise ValueError(f'Holding.')
-
-    def switch_markets(self, ticker):    
-        tickers = [
-            "KXBTC15M",
-            "KXETH15M",
-            "KXSOL15M",
-            "KXXRP15M",
-        ]
-
-        current_index = tickers.index(ticker)
-        next_index = (current_index + 1) % len(tickers)
-
-        new_ticker = tickers[next_index]
-
-        self.insert_request_text(f'Switching to {new_ticker}')
-
-        return new_ticker
-
-   # def verify_additional_requirements(self):
-        #count = Decimal(str(self.last_order_count))
-        #original_price = Decimal(str(self.last_order_price))
-
-        #bid, liquidity = api.executable_bid(market_ticker, side_to_sell)
-
-        #target = original_price * (1 + tp)
-        #stop = original_price * (1 - sl)
-
-        # markets = api.markets(series_ticker)
-        #markets_data = markets['markets']
-        #market_data = api.market(market_ticker)
-
-        #minutes_remaining = self.get_minutes_remaining(market_data)
-        #self.insert_request_text(f'Minutes remaining: {minutes_remaining:.2f}')
-        #up_side_win_estimate = self.get_side_win_estimates(market_data)
-
-        #if bid is None:
-        #    raise ValueError("Monitoring: no executable bid.")
-
-        #reason = 'TAKE PROFIT' if bid >= target else 'STOP LOSS'
-        #percent_change = ((bid/original_price) - 1)
-        #percent_change = Decimal(percent_change)
-        #self.insert_request_text(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
-        #self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-        #forecast_time = 0.083
-
-        #if (minutes_remaining > forecast_time):
-        #    forecast_estimator = ForecastEstimator()
-        #    forecast = forecast_estimator.estimate(market_data, side_to_sell, forecast_time)
-        #    forecast = Decimal(forecast)
-        #    self.insert_request_text(f'{forecast_time} min forecast: {(((forecast/original_price)-1) * 100):.2f}%.')
-
-        # forecast 
-        #last_percent_change = self.last_percent_change
-        #self.last_percent_change = percent_change
-
-        #if stop < bid < target:
-            #raise ValueError(f'Holding.')
-        
-            #if (bid > original_price):
-            #    if (minutes_remaining > 5) and (percent_change >= 0.3):
-            #        reason = 'TAKE PROFIT'
-            #         self.insert_request_text(f'Bypassing target and stop values as (minutes_remaining > 5) and ((bid - original_price) >= 0.3).')
-            #    else:
-            #         raise ValueError(f'Holding.')
-            #  elif (bid < original_price):
-            #      if (minutes_remaining < 5) and (bid < 0.5):
-            #          self.insert_request_text(f'Bypassing target and stop values as (minutes_remaining < 3) and (bid < 0.5).')
-            #     else:
-            #          raise ValueError(f'Holding.')
-            #   elif (bid == original_price):
-            #       raise ValueError(f'Holding.')
-
-        # if bid <= stop:
-        #     hold_min = 10
-        #     if (minutes_remaining > hold_min):
-        #          self.insert_request_text(f'Bypassing target and stop values as (minutes_remaining > {hold_min}).')
-        #          raise ValueError(f'Holding.')
-        #     else:
-        #          if last_percent_change is not None:
-        #              diff = percent_change - last_percent_change 
-        #             self.last_percent_change = None
-        #              if (diff < -0.2):
-        #                  raise ValueError(f'Holding due to volatility.')
-
-        #  if bid >= target:
-        #      if (minutes_remaining < 5):
-        #          self.insert_request_text(f'Bypassing target and stop values as (minutes_remaining < 5).')
-        #         raise ValueError(f'Holding.')
-
-        #self.insert_request_text(f'Attempting to sell to {reason}.')
-
-        #sellable_qty = min(count, liquidity).quantize(Decimal('0.01'), rounding='ROUND_DOWN')
-       # if sellable_qty <= 0:
-           # raise ValueError(f'Liquidity conflict in bid. Continuing. Count is {count} and liquidity is {liquidity}.')
-        
-    def attempt_sell(self, api, side_to_sell, market_ticker, bid, qty, market_data):
-        updated_limit = market_price_cents(market_data, side_to_sell)
-        updated_limit = Decimal(updated_limit)
-        updated_price = updated_limit / 100
-
-        if self.use_updated_price and updated_price > bid:
-            self.insert_request_text(f"Updated price: ${updated_price:.2f}. Using updated price limit of ${(updated_price):.2f}.") 
-            limit = updated_price
-        else:
-            self.insert_request_text(f"Updated price: ${updated_price:.2f}. Using original limit of ${(bid):.2f}.") 
-            limit = bid
-
-        sell_order_id = str(uuid4())
-        exit_side = "no" if side_to_sell == "yes" else "yes"
-        exit_price = Decimal("1") - limit
-
-        result = api.make_order(
-            market_ticker,
-            exit_side,
-            qty,
-            exit_price,
-            sell_order_id,
-            IMMEDIATE_OR_CANCEL,
-            True
-        )
-
-        fill_count = Decimal(str(result['fill_count']))
-
-        return fill_count
-
-    def review_sell(self, fill_count, qty):
-        if not (fill_count > 0.0):
-            raise ValueError(f'Failed to sell, restarting loop.')
-        else:
-            new_count = qty - fill_count
-            self.insert_request_text(f'Sold {fill_count} contracts. {new_count} left.')
-            self.save_last_order(self.last_order_id, self.last_order_side, self.last_order_price, new_count, self.last_order_market_ticker)
-            self.load_last_order()
-
-            if (new_count <= 0.0):
-                raise MonitorStateError("All contracts sold or unavailable.")
-            else:
-                raise ValueError("Unsettled contracts still available in position.")
-
-    def get_minutes_remaining(self, market_data):
-        close_time = datetime.fromisoformat(
-            market_data["close_time"].replace("Z", "+00:00")
-        )
-
-        current_time = datetime.now(timezone.utc)
-
-        return max(0, (close_time - current_time).total_seconds() / 60)
-
-    def print_cat(self):
-        #self.print_horse()
-        lines = [
-"           ⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⡀⠀⠀⠀⠀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⠀⠀⠀⠀⣼⣿⣆⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣴⢿⣧⠀⠀⠀⠀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⠀⠀⠀⢠⣿⠉⢻⣦⠀⠀⠀⠀⠀⠀⠀⠀⢀⣴⠏⠈⣿⣆⠀⠀⠀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⠀⠀⢀⣿⠃⠀⠀⠹⣷⡄⠀⠀⠀⠀⠀⣠⡾⠇⠀⠀⠘⣿⡆⠀⠀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⠀ ⣾⠃⠀⠀⠄⠈⠌⢿⣦⣤⣤⣤⣴⠟⠡⠀⠀⠠⠀⠘⣿⡄⠀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⠀⣸⡟⠀⠀⢂⠄⠊⠀⠀⠉⠁⠀⠈⠉⠀⠀⠐⠠⡀⠀⠀ ⠹⣷⡀⠀⠀⠀⠀",
-"⠀⠀⠀⠀⢰⡿⠀⠀⠈⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠑⠀   ⠀⢻⣧⠀⠀⠀⠀",
-"⠀⠀⠀⢀⡿⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀   ⢻⡆⠀⠀⠀",
-"⠀⢀⣀⣼⣷⣤⣤⣤⣤⣤⣤⣤⣤⣄⣀⣀⣀⠀⢀⣀⣀⣠⣤⣤⣤⣤⣤⣤⣼⣧⡀⠀⠀",
-"⣴⣿⠟⠉⠁⢠⣾⣿⣯⠙⠛⠛⠉⠙⠻⣿⡿⠿⢿⣿⣿⠟⠛⠉⣿⣿⣿⡟⠛⠛⢿⣿⡄",
-"⣿⣿⡄⠀⠀⠸⣿⣿⡿⠁⠀⠀⠀⠀⣠⣿⠁⠀⠀⠹⣿⣄⠀⠀⢿⣿⣿⠟⠀⠀⠀  ⣿⠇",
-"⠈⠻⣿⣷⣶⣤⣤⣤⣤⣤⣤⣤⣴⡾⠿⠃⠀⠀⠀⠀⠈⠻⠿⢶⣶⣾⣧⣤⣤⡶⣿⠛⠀",
-"⠀⠀⣿⠀⠉⠉⠉⠉⠉⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠠⠦⡄⠀⠀⠀⠀⠀⠀⠈⠀  ⢻⡆⠀",
-"⠀⠀⣿⠀⠁⠀⠀⠀⠀⠂⠀⠀⣾⣁⣤⢷⣄⣀⣀⣀⡴⠃⠀⠀⠀⠀⠀⠀⠈⠀  ⢸⡇⠀",
-"⠀⠀⢿⡄⠀⠀⠀⠀⠀⠀⠀⠀⠉⠉⠉⠈⠉⠛⠛⠋⠁⠀⠀⠀⠀⠀⠀⠀⠀  ⢠⣾⠃⠀",
-"⠀⠀⠈⠛⠷⣶⣤⣀⣀⣀⣀⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣀⣀⣀⣀⣠⣤⣶⠶⠟⠁⠀⠀",
-"⠀⠀⠀⠀⠀⠀⠈⠉⠉⠉⠙⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠛⠋⠉⠉⠉⠁⠀⠀⠀⠀",
-
-        ]
-
-        for line in reversed(lines):
-            self.insert_request_text(f'{line}')
-
-  #  def print_horse(self):
-        # request_text is your existing tk.Text widget
-   #     self.app_text.image = tk.PhotoImage(file= project_root / "images/horse.jpg")
-   #     self.app_text.image_create(1.0, image=self.app_text.image)
-    #    self.app_text.insert(1.0, "\n")
-   #     self.app_text.see(1.0)
-
-    def print_horse(self):
-        text = self.app_text
-
-        with Image.open(project_root / "images" / "horse.jpg") as horse:
-            text.image = ImageTk.PhotoImage(horse, master=text)
-
-        # A read-only log needs to be writable while inserting the image.
-        original_state = text.cget("state")
-        #text.configure(state="normal")
-
-        text.image_create("1.0", image=text.image)
-        text.insert("1.1", "\n")
-        text.see("1.0")
-
-          #  text.configure(state=original_state)
-
-class MonitorStateError(Exception):
-    """Raised when state 2 call results in an error indicating wrong state choice."""
-    pass
-
-class ChangeMarketError(Exception):
-    pass
 
 if __name__ == '__main__':
     root = tk.Tk()
