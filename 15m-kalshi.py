@@ -7,7 +7,6 @@ import re
 import statistics
 import threading
 import tkinter as tk
-import random
 from tkinter import ttk, messagebox, filedialog
 from urllib.parse import urlparse
 import json
@@ -15,16 +14,11 @@ from pathlib import Path
 from urllib.parse import urlparse, urlencode
 from arch import arch_model
 from collections import deque
-
-from PIL import Image, ImageTk
-
 import requests
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import numpy as np
-
-from datetime import datetime, timezone
 import sys
 
 try:
@@ -345,16 +339,12 @@ class MonteCarloEstimator:
         direction = stats["direction"]
         minutes_left = stats["minutes_left"]
         returns = np.array(stats["returns"], dtype=float)
-        # Number of complete minutes remaining
         full_minutes = int(minutes_left)
 
-        # Fraction of a minute remaining
         fraction = minutes_left - full_minutes
 
-        # Store cumulative returns for each simulation
         cumulative_returns = np.zeros(self.simulations)
 
-        # Randomly sample actual historical returns
         for _ in range(full_minutes):
 
             sampled_returns = self.rng.choice(
@@ -378,10 +368,8 @@ class MonteCarloEstimator:
                 sampled_returns * np.sqrt(fraction)
             )
 
-        # Calculate final simulated prices
         final_prices = spot * np.exp(cumulative_returns)
 
-        # Calculate YES probability
         if direction == "above":
             p_yes = np.mean(final_prices > strike)
 
@@ -424,13 +412,11 @@ class GARCHEstimator:
 
         returns = np.array(stats["returns"], dtype=float)
 
-        # Convert returns into percentage units
         returns = returns * 100
 
         if len(returns) < 200:
             raise ValueError("Insufficient historical returns for GARCH.")
 
-        # Fit GARCH(1,1) with Student-t innovations
         model = arch_model(
             returns,
             mean="Zero",
@@ -456,7 +442,6 @@ class GARCHEstimator:
         if nu <= 2:
             raise ValueError("Invalid Student-t degrees of freedom.")
 
-        # Forecast next-minute variance
         forecast = fitted.forecast(horizon=1)
         initial_variance = float(
             forecast.variance.iloc[-1, 0]
@@ -478,7 +463,6 @@ class GARCHEstimator:
         full_minutes = int(minutes_left)
         fraction = minutes_left - full_minutes
 
-        # Standardize Student-t innovations
         scale = np.sqrt((nu - 2) / nu)
 
         for _ in range(full_minutes):
@@ -494,7 +478,6 @@ class GARCHEstimator:
 
             log_prices += simulated_returns / 100
 
-            # Update volatility separately for every path
             variance = (
                 omega
                 + alpha * simulated_returns ** 2
@@ -503,7 +486,6 @@ class GARCHEstimator:
 
             variance = np.maximum(variance, 1e-12)
 
-        # Simulate remaining fractional minute
         if fraction > 0:
 
             shocks = self.rng.standard_t(
@@ -531,76 +513,11 @@ class GARCHEstimator:
         else:
             raise ValueError("Invalid market direction.")
 
-        # Avoid returning absolute 0% or 100%
-        # solely because of finite simulation counts
         p_yes = (wins + 0.5) / (self.simulations + 1)
 
         return float(
             p_yes if side == "up" else 1 - p_yes
         )
-
-class ForecastEstimator:
-    def __init__(self, simulations=20000):
-        self.simulations = simulations
-        self.market_database = MarketData()
-        self.rng = np.random.default_rng()
-
-    def estimate(self, market, side, minutes_ahead):
-        if side not in ("up", "down"):
-            raise ValueError("Invalid side.")
-
-        stats = self.market_database.crypto_statistics(market)
-
-        spot = stats["spot"]
-        strike = stats["strike"]
-        direction = stats["direction"]
-        minutes_left = stats["minutes_left"]
-        sigma = stats["sigma_minute"]
-
-        returns = np.array(stats["returns"], dtype=float)
-
-        if not 0 < minutes_ahead < minutes_left:
-            raise ValueError("Invalid forecasting horizon.")
-
-        remaining = minutes_left - minutes_ahead
-
-        cumulative_returns = np.zeros(self.simulations)
-
-        # Simulate price movements over the next 5 minutes
-        for _ in range(int(minutes_ahead)):
-            cumulative_returns += self.rng.choice(
-                returns,
-                size=self.simulations,
-                replace=True
-            )
-
-        fraction = minutes_ahead % 1
-
-        if fraction > 0:
-            cumulative_returns += self.rng.choice(
-                returns,
-                size=self.simulations,
-                replace=True
-            ) * np.sqrt(fraction)
-
-        future_prices = spot * np.exp(cumulative_returns)
-
-        # Calculate win probability at each simulated future price
-        z = np.log(strike / future_prices) / (
-            sigma * np.sqrt(remaining)
-        )
-
-        cdf = np.array([
-            0.5 * (1 + math.erf(float(v) / math.sqrt(2)))
-            for v in z
-        ])
-
-        probabilities = 1 - cdf if direction == "above" else cdf
-
-        if side == "down":
-            probabilities = 1 - probabilities
-
-        return float(np.mean(probabilities))
 
 class MetricCalculator:
     def __init__(self):
@@ -946,7 +863,8 @@ class LoopMachine:
                     up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,self.parent_app.balance,multiplier)
                     self.write_to_machine(f'UP wager: ${up_wager:.2f}; DOWN wager: ${down_wager:.2f}')
                     wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price)
-                    self.write_to_machine(f'Wager: ${wager:.2f}; Limit: ${(limit/100):.2f}; Side: {side}')
+                    if limit:
+                        self.write_to_machine(f'Wager: ${wager:.2f}; Limit: ${(limit/100):.2f}; Side: {side}')
                     count, limit = self.get_contract_count(wager, limit)
                     self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
                     self.verify_index_balance(api, market_ticker, count * limit)
@@ -968,11 +886,12 @@ class LoopMachine:
                     side, market_ticker = self.load_program_order_history()
                     self.write_to_machine(f'Market ticker: {market_ticker}')
                     market_data, current_market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
-                    #if current_market_ticker is not market_ticker:
-                    #    raise MonitorStateError()
+                    self.verify_current_market_match(current_market_ticker,market_ticker)
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
-                    self.review_bid(take_profit_percentage, stop_loss_percentage, bid)
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data)
+                    estimate = up_estimate if side == SIDE_UP else down_estimate
+                    self.review_bid(take_profit_percentage, stop_loss_percentage, bid, estimate)
                     fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent)
                     self.write_to_machine(f'{fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
@@ -981,7 +900,7 @@ class LoopMachine:
                     continue
                 except MonitorStateError:
                     intent = INTEND_BUY
-                    self.write_to_machine(f'restarting on {intent}.')
+                    self.write_to_machine(f'Restarting on {intent}.')
                     continue
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
@@ -996,6 +915,10 @@ class LoopMachine:
         market_data = markets[0]
         market_ticker = market_data['ticker']
         return market_data, market_ticker
+
+    def verify_current_market_match(self, current_market_ticker, market_ticker):
+        if current_market_ticker is not market_ticker:
+            raise MonitorStateError()
 
     def verify_market_positions(self, api, market_ticker, intent):
         positions = api.get_pages('/portfolio/positions', 'market_positions', {'ticker': market_ticker})
@@ -1086,13 +1009,16 @@ class LoopMachine:
     def verify_index_balance(self, api, market_ticker, estimated_total):
         self.write_to_machine("Checking for sufficient funds in index...")
         index = api.market(market_ticker)["exchange_index"] 
-        data = api.get(f"/portfolio/balance?subaccount=0&exchange_index={index}")
-        breakdown = {row["exchange_index"]: Decimal(row["balance"]) for row in data.get("balance_breakdown", [])}
-        index_balance = Decimal(data["balance_dollars"])
+        balances_by_exchange = {
+            entry["exchange_index"]: Decimal(entry["balance"])
+            for entry in self.parent_app.portfolio.get("balance_breakdown", [])
+        }
+        index_balance = balances_by_exchange.get(index)
         required = estimated_total
         shortfall = (required - index_balance).quantize(Decimal("0.0001"), rounding=ROUND_UP)
-        candidates = [(amount, source) for source, amount in breakdown.items() if source != index and amount >= shortfall]
+        candidates = [(amount, source) for source, amount in balances_by_exchange.items() if source != index and amount >= shortfall]
         _, source = max(candidates)
+
         transfer_id = str(uuid4())
 
         if index_balance < estimated_total:
@@ -1105,17 +1031,7 @@ class LoopMachine:
 
     def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent):
         client_order_id = str(uuid4()) 
-        #updated_limit = market_price_cents(market_data, selected_side)
-        #updated_limit = Decimal(updated_limit)
-        #updated_price = updated_limit / 100
-
         side = selected_side
-
-        #if abs(Decimal(updated_price)-Decimal(selected_limit)) < 0.1:
-        #    limit = updated_price
-        #else:
-        #    limit = selected_limit
-
         limit = selected_limit
 
         if intent == INTEND_SELL:
@@ -1147,17 +1063,14 @@ class LoopMachine:
     
         return bid, sellable_qty
 
-    def review_bid(self, tp, sl, bid):
+    def review_bid(self, tp, sl, bid, estimate):
         original_price = Decimal(str(self.last_order_price))
         target = original_price * (1 + tp)
         stop = original_price * (1 - sl)
         percent_change = ((bid/original_price) - 1)
-        #ercent_change = Decimal(percent_change)
-        # metric_calculator.add_data(percent_change)
-        # std = metric_calculator.get_std()
-        # self.insert_request_text(f'Percent change std: {std}')
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
         self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f})')
+        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
         if percent_change < 0:
             self.last_order_price_change.config(foreground="red")
         else:
@@ -1210,6 +1123,9 @@ class LoopMachine:
         self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
         self.last_order_price_change.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.win_estimate = ttk.Label(row, text='Estimated win chance: -')
+        self.win_estimate.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.last_order_count_label = ttk.Label(row, text='Count: -')
         self.last_order_count_label.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
@@ -1250,6 +1166,7 @@ class LoopApp:
 
         self.refresh_thread = threading.Event()
         self.refresh_running = False
+        self.portfolio = None
 
         self.build_ui()
 
@@ -1276,18 +1193,28 @@ class LoopApp:
         self.build_auth()
 
     def build_layout(self):
-        self.paned_window = ttk.PanedWindow(root, orient="horizontal")
-        self.paned_window.pack(fill="both", expand=True, padx=5, pady=5)
-        self.panel1 = ttk.Frame(self.paned_window)
-        self.panel2 = ttk.Frame(self.paned_window)
-        self.panel3 = ttk.Frame(self.paned_window)
-        self.panel4 = ttk.Frame(self.paned_window)
-        self.panel5 = ttk.Frame(self.paned_window)
-        self.paned_window.add(self.panel1, weight=1)
-        self.paned_window.add(self.panel2, weight=1)
-        self.paned_window.add(self.panel3, weight=1)
-        self.paned_window.add(self.panel4, weight=1)
-        self.paned_window.add(self.panel5, weight=1)
+        self.main_frame = ttk.Frame(root)
+        self.main_frame.pack(fill="both", expand=True, padx=5, pady=5)
+        self.main_frame.columnconfigure(0, weight=1)
+        self.main_frame.rowconfigure(1, weight=1)
+
+        self.panel1 = ttk.Frame(self.main_frame)
+        self.panel1.grid(row=0, column=0, sticky="ew", pady=(0, 5))
+
+        self.markets_frame = ttk.Frame(self.main_frame)
+        self.markets_frame.grid(row=1, column=0, sticky="nsew")
+        self.markets_frame.rowconfigure(0, weight=1)
+
+        self.panel2 = ttk.Frame(self.markets_frame)
+        self.panel3 = ttk.Frame(self.markets_frame)
+        self.panel4 = ttk.Frame(self.markets_frame)
+        self.panel5 = ttk.Frame(self.markets_frame)
+
+        for column, panel in enumerate(
+        (self.panel2, self.panel3, self.panel4, self.panel5)
+        ):
+            self.markets_frame.columnconfigure(column, weight=1, uniform="markets")
+            panel.grid(row=0, column=column, sticky="nsew", padx=2)
 
     def start_refresh(self, api):
         self.refresh_running = True
@@ -1356,6 +1283,7 @@ class LoopApp:
         def success(result):
             self.api = result
             self.api_connection_label.config(text='Connected')
+            self.connect_button.configure(state='disabled')
             self.save_settings()
             if self.refresh_running == False:
                 self.start_refresh(self.api)
@@ -1364,8 +1292,8 @@ class LoopApp:
                                         self.send_error('Error: ', error)))
 
     def refresh_balance(self, api):
-        #
-        balance = api.get('/portfolio/balance')['balance'] / 100
+        self.portfolio = api.get('/portfolio/balance')
+        balance = self.portfolio['balance'] / 100
         if not balance:
             raise ValueError('Balance cannot be retrieved')
         self.balance_label.config(text=f'Available balance: ${balance:.2f}')
