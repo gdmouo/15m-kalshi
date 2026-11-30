@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['15m-kalshi.py'],
+    ['main.py'],
     pathex=[],
     binaries=[],
     datas=[],
