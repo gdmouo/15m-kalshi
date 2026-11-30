@@ -22,6 +22,17 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import numpy as np
 import sys
 
+import json
+import time
+import math
+import re
+import numpy as np
+import requests
+
+from datetime import datetime, timezone
+from scipy import stats
+from websockets.sync.client import connect
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
@@ -520,6 +531,317 @@ class GARCHEstimator:
             p_yes if side == "up" else 1 - p_yes
         )
 
+class UpDown:
+    def __init__(self, kalshi_api, series):
+        self.kalshi = kalshi_api
+        self.session = requests.Session()
+        self.series = series
+
+        self.strike = None
+        self.current_price = None
+        self.market_id = None
+        self.close_time = None
+        self.yes_bid = None
+        self.yes_ask = None
+
+        self.closes = None
+        self.log_returns = None
+        self.vol_1m = None
+
+        if self.series == "KXBTC15M":
+            self.tag = "BTC"
+        elif self.series == "KXETH15M":
+            self.tag = "ETH"
+        elif self.series == "KXSOL15M":
+            self.tag = "SOL"
+        elif self.series == "KXXRP15M":
+            self.tag = "XRP"
+
+        self.refresh_market()
+        self.refresh_spot()
+        self.refresh_volatility()
+
+    def refresh_market(self):
+        markets = self.kalshi.markets(self.series)["markets"]
+        now = datetime.now(timezone.utc)
+
+        active = []
+
+        for m in markets:
+            if m.get("status") != "active":
+                continue
+
+            opens = datetime.fromisoformat(
+                m["open_time"].replace("Z", "+00:00")
+            )
+
+            closes = datetime.fromisoformat(
+                m["close_time"].replace("Z", "+00:00")
+            )
+
+            if opens <= now < closes:
+                active.append(m)
+
+        if not active:
+            raise RuntimeError("No active market found")
+
+        m = min(active, key=lambda x: x["close_time"])
+
+        strike = m.get("floor_strike")
+
+        if strike is None:
+            subtitle = m.get("yes_sub_title", "")
+
+            match = re.search(
+                r"Target price:\s*\$?([\d,]+(?:\.\d+)?)",
+                subtitle
+            )
+
+            if match:
+                strike = float(
+                    match.group(1).replace(",", "")
+                )
+
+        if strike is None:
+            raise RuntimeError("Strike not published yet")
+
+        self.strike = float(strike)
+        self.market_id = m["ticker"]
+
+        self.close_time = datetime.fromisoformat(
+            m["close_time"].replace("Z", "+00:00")
+        )
+
+        bid = m.get("yes_bid_dollars")
+        ask = m.get("yes_ask_dollars")
+
+        self.yes_bid = float(bid) if bid is not None else None
+        self.yes_ask = float(ask) if ask is not None else None
+
+    def get_current_price(self):
+        url = "wss://ws-feed.exchange.coinbase.com"
+
+        with connect(url, open_timeout=5) as ws:
+
+            ws.send(json.dumps({
+                "type": "subscribe",
+                "product_ids": [f"{self.tag}-USD"],
+                "channels": ["ticker"]
+            }))
+
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline:
+                data = json.loads(ws.recv(timeout=5))
+
+                if data.get("type") == "ticker":
+                    return float(data["price"])
+
+            raise TimeoutError("No ticker received")
+
+    def refresh_spot(self):
+        self.current_price = self.get_current_price()
+
+    def get_candles(self, lookback_hours=24):
+
+        end = int(time.time()) // 60 * 60
+        start = end - lookback_hours * 3600
+
+        candles = {}
+
+        while start < end:
+
+            # Coinbase allows up to 300 candles per request
+            batch_end = min(start + 299 * 60, end)
+
+            start_iso = datetime.fromtimestamp(
+                start, timezone.utc
+            ).isoformat()
+
+            end_iso = datetime.fromtimestamp(
+                batch_end, timezone.utc
+            ).isoformat()
+
+            response = self.session.get(
+                COINBASE_URL + f"/products/{self.tag}-USD/candles",
+                params={
+                    "granularity": 60,
+                    "start": start_iso,
+                    "end": end_iso
+                },
+                timeout=15
+            )
+
+            response.raise_for_status()
+
+            for candle in response.json():
+                timestamp = candle[0]
+
+                # Exclude unfinished candles
+                if start <= timestamp < batch_end:
+                    candles[timestamp] = candle
+
+            start = batch_end
+            time.sleep(0.15)
+
+        ordered = sorted(candles.values(), key=lambda c: c[0])
+
+        if len(ordered) < 30:
+            raise RuntimeError("Not enough historical candles")
+
+        timestamps = np.array([c[0] for c in ordered])
+
+        if np.any(np.diff(timestamps) != 60):
+            raise RuntimeError("Missing historical candles")
+
+        return np.array(
+            [c[4] for c in ordered],
+            dtype=float
+        )
+
+    def refresh_volatility(self):
+
+        self.closes = self.get_candles(lookback_hours=24)
+
+        self.log_returns = np.diff(
+            np.log(self.closes)
+        )
+
+        recent_returns = self.log_returns[-60:]
+
+        self.vol_1m = np.std(
+            recent_returns,
+            ddof=1
+        )
+
+        if not np.isfinite(self.vol_1m) or self.vol_1m <= 0:
+            raise RuntimeError("Invalid volatility")
+
+    def realized_vol_15m(self):
+        return self.vol_1m * np.sqrt(15)
+
+    def seconds_to_close(self):
+
+        now = datetime.now(timezone.utc)
+
+        return max(
+            (self.close_time - now).total_seconds(),
+            0
+        )
+
+    def minutes_to_close(self):
+        return self.seconds_to_close() / 60
+
+    # --------------------------------------------------------
+    # Normal distribution of log returns
+    # Terminal spot approximation
+    # --------------------------------------------------------
+
+    def prob_above_lognormal(self):
+
+        minutes = self.minutes_to_close()
+
+        if minutes <= 0:
+            raise RuntimeError("Market has closed")
+
+        threshold = np.log(
+            self.strike / self.current_price
+        )
+
+        sigma = self.vol_1m * np.sqrt(minutes)
+
+        return float(
+            stats.norm.sf(
+                threshold,
+                loc=0,
+                scale=sigma
+            )
+        )
+
+    # --------------------------------------------------------
+    # Empirical probability using historical returns
+    # --------------------------------------------------------
+
+    def prob_above_empirical(self):
+
+        minutes = self.minutes_to_close()
+
+        if minutes < 1:
+            return None
+
+        horizon = max(1, round(minutes))
+
+        move_needed = np.log(
+            self.strike / self.current_price
+        )
+
+        rolling_returns = np.convolve(
+            self.log_returns,
+            np.ones(horizon),
+            mode="valid"
+        )
+
+        return float(
+            np.mean(rolling_returns >= move_needed)
+        )
+
+    def report(self):
+
+        p_yes = self.prob_above_lognormal()
+        p_no = 1 - p_yes
+
+        empirical = self.prob_above_empirical()
+
+        #print("=" * 50)
+        #print(f"Market:        {self.market_id}")
+        #print(f"Spot:          ${self.current_price:,.2f}")
+        #print(f"Strike:        ${self.strike:,.2f}")
+        #print(f"Seconds left:  {self.seconds_to_close():.1f}")
+
+        #print(
+        #    f"Distance:      "
+        #    f"${self.current_price - self.strike:+,.2f}"
+        #)
+
+        #print(f"1m volatility: {self.vol_1m:.4%}")
+        #print(f"15m volatility:{self.realized_vol_15m():.4%}")
+
+        #print("-" * 50)
+
+        #print(f"Model P(YES):  {(p_yes*100):.2f}")
+        #print(f"Model P(NO):   {(p_no*100):.2f}")
+
+        return p_yes
+
+        #
+
+        if empirical is not None:
+            print(f"Empirical YES: {(empirical*100):.2f}")
+            print(f"Empirical NO: {((1 - empirical)*100):.2f}")
+
+        #return empirical
+
+        #print(f"YES fair value: {p_yes * 100:.2f} cents")
+        #print(f"NO fair value:  {p_no * 100:.2f} cents")
+
+        if (
+            self.yes_bid is not None
+            and self.yes_ask is not None
+            and 0 < self.yes_bid <= self.yes_ask < 1
+        ):
+
+            mid = (self.yes_bid + self.yes_ask) / 2
+
+            #print(f"Kalshi midpoint: {mid:.2%}")
+            #print(f"Kalshi YES ask:  {self.yes_ask:.2%}")
+
+            edge = p_yes - self.yes_ask
+
+            #print(f"Gross YES edge:  {edge * 100:+.2f} cents")
+
+        #if self.seconds_to_close() <= 60:
+            #print("WARNING: Final settlement averaging window")
+
 class MetricCalculator:
     def __init__(self):
         self.percent_changes = deque(maxlen = 60)
@@ -615,7 +937,7 @@ class LoopMachine:
         row,
         textvariable=self.estimation_method,
         values=[
-            "Standard Logistical", "Monte Carlo", "Garche"
+            "Standard Logistical", "Monte Carlo", "Garche", "Empirical"
         ],
         state="readonly",
         width=18
@@ -779,7 +1101,7 @@ class LoopMachine:
             self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
 
             estimation_method = settings.get("estimation_method")
-            if estimation_method in ("Standard Logistical", "Monte Carlo", "Garche"):
+            if estimation_method in ("Standard Logistical", "Monte Carlo", "Garche", "Empirical"):
                 self.estimation_method.set(estimation_method)
 
             kelly_fraction = settings.get("kelly_fraction")
@@ -880,7 +1202,6 @@ class LoopMachine:
                 return
 
             if intent == INTEND_BUY:
-                #disable sell button
                 try:
                     self.write_to_machine(f'Intent: {intent}')
                     market_data, market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
@@ -889,20 +1210,23 @@ class LoopMachine:
                         self.write_to_machine("Waiting...")
                         continue
                     self.verify_market_positions(api,market_ticker,intent)
-                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data)
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data,series_ticker)
                     self.write_to_machine(f'UP win estimate: {up_estimate:.2f}%; DOWN win estimate: {down_estimate:.2f}%')
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
+                    if any(price is None or not 0 < price < 100 for price in (up_price, down_price)):
+                        self.write_to_machine("Waiting for valid YES and NO ask quotes.")
+                        continue
                     self.write_to_machine(f'UP price: ${(up_price / 100):.2f}; DOWN price ${(down_price / 100):.2f}')
                     up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,self.parent_app.balance,multiplier)
                     self.write_to_machine(f'UP wager: ${up_wager:.2f}; DOWN wager: ${down_wager:.2f}')
-                    wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price, minimum_contract_price)
+                    wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price, minimum_contract_price, up_estimate, down_estimate)
                     if limit:
                         self.write_to_machine(f'Wager: ${wager:.2f}; Limit: ${(limit/100):.2f}; Side: {side}')
                     count, limit = self.get_contract_count(wager, limit)
                     self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
                     self.verify_index_balance(api, market_ticker, count * limit)
                     self.write_to_machine("Balance verified.")
-                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent)
+                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False)
                     self.write_to_machine(f'Fill count: {fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
                     intent = INTEND_SELL
@@ -922,13 +1246,13 @@ class LoopMachine:
                     market_data, _ = self.get_market_data_and_market_ticker(api, series_ticker)
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
-                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data)
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data, series_ticker)
                     estimate = up_estimate if side == SIDE_UP else down_estimate
                     self.review_bid(take_profit_percentage, stop_loss_percentage, bid, estimate)
                     #api, side, bid, market_ticker, count, intent
-                    fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent)
-                    self.write_to_machine(f'{fill_count}')
-                    self.review_attempt(fill_count, side, bid, market_ticker)
+                    fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True)
+                    #self.write_to_machine(f'{fill_count}')
+                    self.review_sell(fill_count, count)
                     self.write_to_machine(f'restarting on {intent}.')
                     intent = INTEND_BUY
                     continue
@@ -943,6 +1267,19 @@ class LoopMachine:
                     self.write_to_machine(f'{e} Restarting.')
                     continue
         return
+
+    def review_sell(self, fill_count, qty):
+        if not (fill_count > 0.0):
+            raise ValueError(f'Failed to sell, restarting loop.')
+        else:
+            new_count = qty - fill_count
+            self.write_to_machine(f'Sold {fill_count} contracts. {new_count} left.')
+            self.save_program_order_history(self.last_order_side, self.last_order_price, new_count, self.last_order_market_ticker)
+
+            if (new_count <= 0.0):
+                raise MonitorStateError("All contracts sold or unavailable.")
+            else:
+                raise ValueError("Unsettled contracts still available in position.")
 
     def get_market_data_and_market_ticker(self, api, series_ticker):
         markets = api.markets(series_ticker)['markets']
@@ -983,21 +1320,28 @@ class LoopMachine:
                 return
         return
 
-    def get_win_estimates(self, estimation_method, market_data):
+    def get_win_estimates(self, estimation_method, market_data, series_ticker):
         if (estimation_method == 'Standard Logistical'):
             estimator = ChanceEstimator()
+            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
         elif (estimation_method == 'Monte Carlo'):
             estimator = MonteCarloEstimator()
-        else:
+            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+        elif (estimation_method == 'Garche'):
             estimator = GARCHEstimator()
+            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+        else:
+            estimator = UpDown(self.parent_app.api, series_ticker)
+            up_win_estimate = estimator.report()
 
-        up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+        #up_win_estimate = estimator.estimate(market_data, SIDE_UP)
 
         return up_win_estimate, 1 - up_win_estimate
 
     def get_contract_price_in_cents(self, market_data):
         up_price_cents = market_price_cents(market_data, SIDE_UP)
-        return up_price_cents, 100 - up_price_cents
+        down_price_cents = market_price_cents(market_data, SIDE_DOWN)
+        return up_price_cents, down_price_cents
 
     def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier):
         kelly_calculator = KellyCalculator()
@@ -1006,17 +1350,25 @@ class LoopMachine:
 
         return kelly_up_wager, kelly_down_wager
 
-    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, minimum_contract_price):
-        if (kelly_up_wager >= kelly_down_wager):
-            price = (up_price/100)
-            if (price < minimum_contract_price):
-                raise Exception(f"${price:.2f} < ${minimum_contract_price:.2f}")
-            return kelly_up_wager, up_price, SIDE_UP
+    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, minimum_contract_price, up_estimate, down_estimate):
+        up_price_cents = Decimal(up_price)/100
+        down_price_cents = Decimal(down_price)/100
+
+        up_edge = Decimal(up_estimate) - up_price_cents
+        down_edge = Decimal(down_estimate) - down_price_cents
+
+        if (up_edge > down_edge) and (up_edge > 0):
+            if (up_price_cents < minimum_contract_price):
+                raise Exception(f"${up_price_cents:.2f} < ${minimum_contract_price:.2f}")
+            else:
+                return kelly_up_wager, up_price, SIDE_UP
+        elif (down_edge > up_edge) and (down_edge > 0):
+            if (down_price_cents < minimum_contract_price):
+                raise Exception(f"${down_price_cents:.2f} < ${minimum_contract_price:.2f}")
+            else:
+                return kelly_down_wager, down_price, SIDE_DOWN
         else:
-            price = (down_price/100)
-            if (price < minimum_contract_price):
-                raise Exception(f"${price:.2f} < ${minimum_contract_price:.2f}")
-            return kelly_down_wager, down_price, SIDE_DOWN
+            raise Exception('No edge.')
 
     def get_contract_count(self, selected_wager, selected_price):
         wager = Decimal(selected_wager)
@@ -1065,7 +1417,7 @@ class LoopMachine:
             self.write_to_machine("Sufficient funds held. Proceeding...")
         return
 
-    def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent):
+    def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent, reduce):
         client_order_id = str(uuid4()) 
         side = selected_side
         limit = selected_limit
@@ -1074,7 +1426,7 @@ class LoopMachine:
             side = "down" if selected_side == "up" else "down"
             limit = Decimal("1") - limit
 
-        order_result = api.make_order(market_ticker, side, count, limit, client_order_id, IMMEDIATE_OR_CANCEL, False)
+        order_result = api.make_order(market_ticker, side, count, limit, client_order_id, IMMEDIATE_OR_CANCEL, reduce)
 
         return Decimal(str(order_result['fill_count']))
 
@@ -1140,7 +1492,7 @@ class LoopMachine:
 
             self.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
             self.last_order_price_label.config(text=f"Price: {last_order_file.get("price", "")}")
-            self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")}")
+            self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")} (Total: ${(Decimal(self.last_order_count) * Decimal(self.last_order_price)):.2f})")
             self.last_order_market_label.config(text=f"Ticker: {last_order_file.get("market", "")}")
 
             return self.last_order_side, self.last_order_market_ticker
