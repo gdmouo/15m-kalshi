@@ -29,6 +29,10 @@ class MarketData:
             'ETH': r'\b(?:ETH|Ethereum|Ether)\b',
             'SOL': r'\b(?:SOL|Solana)\b',
             'XRP': r'\b(?:XRP|Ripple)\b',
+            'DOGE': r'\b(?:DOGE|Dogecoin)\b',
+            'ZEC': r'\b(?:ZEC|Zcash)\b',
+            'NEAR': r'\bNEAR\s+Protocol\b|(?-i:\bNEAR\b)',
+            'HYPE': r'\bHyperliquid\b|(?-i:\bHYPE\b)'
         }
         found = {symbol for symbol, pattern in patterns.items()
                 if re.search(pattern, title, re.IGNORECASE)}

@@ -4,6 +4,7 @@ import tkinter as tk
 import json
 from decimal import Decimal, InvalidOperation, ROUND_UP
 from uuid import uuid4
+from datetime import datetime, timezone
 import datetime as dt
 
 from config import (
@@ -12,7 +13,8 @@ from config import (
     SIDE_UP,
     SIDE_DOWN,
     DEFAULT_FEE_CENTS,
-    IMMEDIATE_OR_CANCEL
+    IMMEDIATE_OR_CANCEL,
+    FILL_OR_KILL
 )
 
 from market_data import (
@@ -20,10 +22,7 @@ from market_data import (
 )
 
 from estimators import (
-    ChanceEstimator,
-    MonteCarloEstimator,
-    GARCHEstimator,
-    UpDown
+    WinEstimator
 )
 
 from kelly import (
@@ -93,6 +92,7 @@ class LoopMachine:
         self.bal_max_entry.pack(side='left', padx=5)
 
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='Start on: ').pack(side='left')
         self.monitor_side = tk.StringVar(value='buy')
         self.button_one = ttk.Radiobutton(row, text='BUY', variable=self.monitor_side, value=INTEND_BUY,
                         command=None)
@@ -110,7 +110,7 @@ class LoopMachine:
         row,
         textvariable=self.estimation_method,
         values=[
-            "Standard Logistical", "Monte Carlo", "Garche", "Empirical"
+            "Logonormal", "Empirical"
         ],
         state="readonly",
         width=18
@@ -142,7 +142,11 @@ class LoopMachine:
             "KXBTC15M",
             "KXETH15M",
             "KXSOL15M",
-            "KXXRP15M"
+            "KXXRP15M",
+            "KXDOGE15M",
+            "KXZEC15M",
+            "KXNEAR15M",
+            "KXHYPE15M"
         ],
         state="readonly",
         width=18
@@ -162,17 +166,12 @@ class LoopMachine:
         self.market_wait_time = ttk.Entry(row, width=7)
         self.market_wait_time.insert(0, '12')
         self.market_wait_time.pack(side='left', padx=5)
-        row = ttk.Frame(frame); row.pack(fill='x')
-        ttk.Label(row, text='Minimum contract price: ').pack(side='left')
-        self.minimum_contract_price = ttk.Entry(row, width=7)
-        self.minimum_contract_price.insert(0, '0.3')
-        self.minimum_contract_price.pack(side='left', padx=5)
 
     def toggle_execution_loop(self):
         self.save_settings_to_file()
                 
         try:
-            ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time, minimum_contract_price = self.get_execution_loop_param()
+            ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time = self.get_execution_loop_param()
         except Exception as exc:
             self.send_error('Error: ', exc)
 
@@ -198,7 +197,7 @@ class LoopMachine:
 
         def worker():
             try:
-                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, take_profit_percentage=tp, stop_loss_percentage=sl, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time, minimum_contract_price=minimum_contract_price)
+                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, take_profit_percentage=tp, stop_loss_percentage=sl, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time)
             except Exception as exc:
                 self.send_error('Error: ', exc)          
             finally:
@@ -221,7 +220,6 @@ class LoopMachine:
             "buy_or_sell": str(self.monitor_side.get()),
             "series_ticker": str(self.series_ticker_entry.get()),
             "market_wait_time": str(self.market_wait_time.get()),
-            "minimum_contract_price": str(self.minimum_contract_price.get())
         }
 
         with open(self.settings_file, "w", encoding="utf-8") as file:
@@ -235,11 +233,6 @@ class LoopMachine:
             with open(self.settings_file, "r", encoding="utf-8") as file:
                 settings = json.load(file)
 
-            self.minimum_contract_price.delete(0, tk.END)
-            self.minimum_contract_price.insert(
-                            0, settings.get("minimum_contract_price","")
-                        )
-            
             self.market_wait_time.delete(0, tk.END)
             self.market_wait_time.insert(
                 0, settings.get("market_wait_time","")
@@ -268,13 +261,16 @@ class LoopMachine:
             series_ticker = settings.get("series_ticker")
             if series_ticker in ("KXBTC15M",
                                     "KXETH15M","KXSOL15M",
-                                    "KXXRP15M"):
+                                    "KXXRP15M","KXDOGE15M",
+                                                "KXZEC15M",
+                                                "KXNEAR15M",
+                                                "KXHYPE15M"):
                 self.series_ticker_entry.set(series_ticker)
 
             self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
 
             estimation_method = settings.get("estimation_method")
-            if estimation_method in ("Standard Logistical", "Monte Carlo", "Garche", "Empirical"):
+            if estimation_method in ("Logonormal", "Empirical"):
                 self.estimation_method.set(estimation_method)
 
             kelly_fraction = settings.get("kelly_fraction")
@@ -329,9 +325,7 @@ class LoopMachine:
 
         market_wait_time = Decimal(str(self.market_wait_time.get()))
 
-        minimum_contract_price = Decimal(str(self.minimum_contract_price.get()))
-
-        return ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time, minimum_contract_price
+        return ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time
 
     def reenable_all_ui_buttons(self):
         self.sec_entry.configure(state='normal')
@@ -345,7 +339,6 @@ class LoopMachine:
         self.button_two.configure(state='normal')
         self.estimation_method_combo.configure(state='normal')
         self.market_wait_time.configure(state='normal')
-        self.minimum_contract_price.configure(state='normal')
 
     def disable_all_ui_buttons(self):
         self.sec_entry.configure(state='disabled')
@@ -360,12 +353,11 @@ class LoopMachine:
         self.button_two.configure(state='disabled')
         self.estimation_method_combo.configure(state='disabled')
         self.market_wait_time.configure(state='disabled')
-        self.minimum_contract_price.configure(state='disabled')
 
     def execution_loop(self, interval, series_ticker, 
                        multiplier, take_profit_percentage, stop_loss_percentage, 
                        api, minimum_balance, maximum_balance, starting_intent,
-                       estimation_method, market_wait_time, minimum_contract_price):
+                       estimation_method, market_wait_time):
         intent = starting_intent
 
         self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, {(take_profit_percentage*100):.2f}% take profit, {(stop_loss_percentage*100):.2f}% stop loss amount, ${minimum_balance:.2f} minimum, and ${maximum_balance:.2f} max.")
@@ -383,7 +375,7 @@ class LoopMachine:
                         self.write_to_machine("Waiting...")
                         continue
                     self.verify_market_positions(api,market_ticker,intent)
-                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data,series_ticker)
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,series_ticker)
                     self.write_to_machine(f'UP win estimate: {up_estimate:.2f}%; DOWN win estimate: {down_estimate:.2f}%')
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
                     if any(price is None or not 0 < price < 100 for price in (up_price, down_price)):
@@ -392,14 +384,14 @@ class LoopMachine:
                     self.write_to_machine(f'UP price: ${(up_price / 100):.2f}; DOWN price ${(down_price / 100):.2f}')
                     up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,self.parent_app.balance,multiplier)
                     self.write_to_machine(f'UP wager: ${up_wager:.2f}; DOWN wager: ${down_wager:.2f}')
-                    wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price, minimum_contract_price, up_estimate, down_estimate)
+                    wager, limit, side = self.select_preferred_side(up_wager,down_wager,up_price,down_price, up_estimate, down_estimate)
                     if limit:
                         self.write_to_machine(f'Wager: ${wager:.2f}; Limit: ${(limit/100):.2f}; Side: {side}')
                     count, limit = self.get_contract_count(wager, limit)
                     self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
                     self.verify_index_balance(api, market_ticker, count * limit)
                     self.write_to_machine("Balance verified.")
-                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False)
+                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, IMMEDIATE_OR_CANCEL)
                     self.write_to_machine(f'Fill count: {fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
                     intent = INTEND_SELL
@@ -411,6 +403,7 @@ class LoopMachine:
                     self.write_to_machine(f'{e} Restarting.')
                     continue
             else:
+                #enable force sell
                 #enable button
                 try:
                     self.write_to_machine(f'Intent: {intent}')
@@ -419,19 +412,21 @@ class LoopMachine:
                     market_data, _ = self.get_market_data_and_market_ticker(api, series_ticker)
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
-                    up_estimate, down_estimate = self.get_win_estimates(estimation_method,market_data, series_ticker)
+                    self.force_sell_button.configure(state='normal')
+                    up_estimate, down_estimate = self.get_win_estimates(estimation_method, series_ticker)
                     estimate = up_estimate if side == SIDE_UP else down_estimate
                     self.review_bid(take_profit_percentage, stop_loss_percentage, bid, estimate)
-                    #api, side, bid, market_ticker, count, intent
-                    fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True)
-                    #self.write_to_machine(f'{fill_count}')
+                    fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True, IMMEDIATE_OR_CANCEL)
                     self.review_sell(fill_count, count)
                     self.write_to_machine(f'restarting on {intent}.')
                     intent = INTEND_BUY
+                    self.force_sell_button.configure(state='disabled')
                     continue
                 except MonitorStateError:
+                #disable force sell
                     intent = INTEND_BUY
                     self.write_to_machine(f'Restarting on {intent}.')
+                    self.force_sell_button.configure(state='disabled')
                     continue
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
@@ -469,7 +464,6 @@ class LoopMachine:
             
         if position_present == False:
             if intent == INTEND_SELL:
-                #print("FJKWASJ")
                 raise MonitorStateError()
             else:
                 return
@@ -487,27 +481,17 @@ class LoopMachine:
                 raise Exception()
         else:
             if intent == INTEND_SELL:
-                #print("WAA")
                 raise MonitorStateError()
             else:
                 return
-        return
 
-    def get_win_estimates(self, estimation_method, market_data, series_ticker):
-        if (estimation_method == 'Standard Logistical'):
-            estimator = ChanceEstimator()
-            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
-        elif (estimation_method == 'Monte Carlo'):
-            estimator = MonteCarloEstimator()
-            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
-        elif (estimation_method == 'Garche'):
-            estimator = GARCHEstimator()
-            up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+    def get_win_estimates(self, estimation_method, series_ticker):
+        if (estimation_method == 'Logonormal'):
+            estimator = WinEstimator(self.parent_app.api, series_ticker)
+            up_win_estimate = estimator.prob_above_lognormal()
         else:
-            estimator = UpDown(self.parent_app.api, series_ticker)
-            up_win_estimate = estimator.report()
-
-        #up_win_estimate = estimator.estimate(market_data, SIDE_UP)
+            estimator = WinEstimator(self.parent_app.api, series_ticker)
+            up_win_estimate = estimator.prob_above_empirical()
 
         return up_win_estimate, 1 - up_win_estimate
 
@@ -523,7 +507,7 @@ class LoopMachine:
 
         return kelly_up_wager, kelly_down_wager
 
-    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, minimum_contract_price, up_estimate, down_estimate):
+    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, up_estimate, down_estimate):
         up_price_cents = Decimal(up_price)/100
         down_price_cents = Decimal(down_price)/100
 
@@ -531,14 +515,8 @@ class LoopMachine:
         down_edge = Decimal(down_estimate) - down_price_cents
 
         if (up_edge > down_edge) and (up_edge > 0):
-            if (up_price_cents < minimum_contract_price):
-                raise Exception(f"${up_price_cents:.2f} < ${minimum_contract_price:.2f}")
-            else:
                 return kelly_up_wager, up_price, SIDE_UP
         elif (down_edge > up_edge) and (down_edge > 0):
-            if (down_price_cents < minimum_contract_price):
-                raise Exception(f"${down_price_cents:.2f} < ${minimum_contract_price:.2f}")
-            else:
                 return kelly_down_wager, down_price, SIDE_DOWN
         else:
             raise Exception('No edge.')
@@ -546,21 +524,19 @@ class LoopMachine:
     def get_contract_count(self, selected_wager, selected_price):
         wager = Decimal(selected_wager)
         limit = Decimal(selected_price)
-        fee = Decimal(DEFAULT_FEE_CENTS)/100
         
-        first_non_finite = next((value for value in (wager, limit, fee) if not value.is_finite()), None)
+        first_non_finite = next((value for value in (wager, limit) if not value.is_finite()), None)
         if first_non_finite is not None:
             raise ValueError(f"Invalid value given: {first_non_finite}.")
-        if not (wager > 0 and 0 < limit < 100 and fee >= 0):
+        if not (wager > 0 and 0 < limit < 100):
             raise ValueError("Invalid value given.")
         
         quantized_limit = limit.quantize(Decimal("0.01"))
         limit = quantized_limit / 100
-        limit = limit + fee
         count = Decimal(wager / limit)
 
-        if count <= 0:
-            raise ValueError("Contract count < 1.")
+        if count <= 0.1:
+            raise ValueError("Contract count < 0.1.")
 
         if (limit < 0.08) or (limit > 0.93):
             raise ValueError("Limit < 0.08.")
@@ -586,20 +562,27 @@ class LoopMachine:
             self.write_to_machine("Initiating transfer...")
             api.transfer_between_indexes(source, index, shortfall, transfer_id)
             self.write_to_machine("Transferred.")
+            self.write_to_machine("Sufficient funds held. Proceeding...")
         else:
             self.write_to_machine("Sufficient funds held. Proceeding...")
         return
 
-    def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent, reduce):
+    def calculate_fees(self, count, contract_price):
+        fee = float(0.07) * float(count) * float(contract_price) * (float(1) - float(contract_price))
+        return fee
+
+    def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent, reduce, time_in_force):
         client_order_id = str(uuid4()) 
         side = selected_side
         limit = selected_limit
+        fees = self.calculate_fees(count, selected_limit)
+        self.write_to_machine(f'Fees: ${fees:.2f}')
 
         if intent == INTEND_SELL:
             side = "down" if selected_side == "up" else "down"
             limit = Decimal("1") - limit
 
-        order_result = api.make_order(market_ticker, side, count, limit, client_order_id, IMMEDIATE_OR_CANCEL, reduce)
+        order_result = api.make_order(market_ticker, side, count, limit, client_order_id, time_in_force, reduce)
 
         return Decimal(str(order_result['fill_count']))
 
@@ -690,9 +673,60 @@ class LoopMachine:
         self.last_order_count_label = ttk.Label(row, text='Count: -')
         self.last_order_count_label.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
+        self.force_sell_button.pack(side='left')
+        self.force_sell_button.configure(state='disabled')
+        #set disabled
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.last_order_market_label = ttk.Label(row, text='Ticker: -')
         self.last_order_market_label.pack(side='left')
-    
+
+    def force_attempt_sell_all(self):
+        self.force_sell_button.configure(state='disabled')
+        try:
+            api = self.parent_app.api
+            self.write_to_machine(f'Attempting to force sell.')
+            side, market_ticker = self.load_program_order_history()
+            self.write_to_machine(f'Market ticker: {market_ticker}')
+            self.verify_market_positions(api, market_ticker,INTEND_SELL)
+            bid, count = self.get_current_bid_and_count(api, market_ticker, side)
+            confirmed = messagebox.askyesno(
+                "Confirm sell",
+                f"{self.last_order_ticker}\nSell {count} {side.upper()} at up to ${bid} each.\n"
+                "All contracts must be sold, if not then will return.",
+            )
+            if not confirmed:
+                self.write_to_machine(f'{exc} Failed. Restarting loop.')
+                self.toggle_execution_loop()
+                self.force_sell_button.configure(state='normal')
+                return
+            fill_count = self.attempt_order(api, side, bid, market_ticker, count, INTEND_SELL, False, FILL_OR_KILL)
+            self.write_to_machine(f'Filled {fill_count} contracts.')
+            if (fill_count > 0.0):
+                messagebox.showinfo(
+                    "Order result",
+                    f"Order successful.\n",
+                    f"{fill_count} sold.",
+                )
+                self.force_sell_button.configure(state='disabled')
+                return
+            else:
+                messagebox.showinfo(
+                    "Order result",
+                    f"Order failed. 0 filled.\n"
+                    "0 filled.",
+                )
+                self.force_sell_button.configure(state='disabled')
+                return
+        except Exception as exc:
+            messagebox.showinfo(
+                "Order result",
+                f"Order failed. 0 filled.\n"
+                f"{str(exc)}",
+            )
+            self.force_sell_button.configure(state='disabled')
+            return
+
     def build_machine_text_box_ui(self):
         frame = ttk.LabelFrame(self.panel, text='Process text', padding=10)
         frame.pack(fill='x', pady=7)
@@ -717,11 +751,11 @@ class LoopMachine:
         return False
 
     def get_minutes_remaining(self, market_data):
-        close_time = dt.fromisoformat(
+        close_time = datetime.fromisoformat(
             market_data["close_time"].replace("Z", "+00:00")
         )
 
-        current_time = dt.now(dt.utc)
+        current_time = datetime.now(timezone.utc)
 
         return max(0, (close_time - current_time).total_seconds() / 60)
 

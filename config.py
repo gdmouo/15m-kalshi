@@ -44,6 +44,10 @@ SUPPORTED_CRYPTO = {
     'ETH': {'name': 'Ethereum', 'product': 'ETH-USD'},
     'SOL': {'name': 'Solana', 'product': 'SOL-USD'},
     'XRP': {'name': 'XRP', 'product': 'XRP-USD'},
+    'DOGE': {'name': 'DOGE', 'product': 'DOGE-USD'},
+    'ZEC': {'name': 'ZEC', 'product': 'ZEC-USD'},
+    'NEAR': {'name': 'NEAR', 'product': 'NEAR-USD'},
+    'HYPE': {'name': 'HYPE', 'product': 'HYPE-USD'},
 }
 
 INTEND_BUY = "buy"
