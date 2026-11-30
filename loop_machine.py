@@ -641,7 +641,6 @@ class LoopMachine:
         percent_change = ((bid/original_price) - 1)
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
         self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-        vol = self.get_1m_volatility()
         self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
         if percent_change < 0:
             self.last_order_price_change.config(foreground="red")
