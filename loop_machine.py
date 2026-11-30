@@ -634,10 +634,6 @@ class LoopMachine:
     
         return bid, sellable_qty
 
-    def get_1m_volatility(self):
-        estimator = WinEstimator(self.parent_app.api, self.series_ticker_entry.get().strip())
-        return estimator.vol_1m
-
     def review_bid(self, tp, sl, bid, estimate):
         original_price = Decimal(str(self.last_order_price))
         target = original_price * (1 + tp)
@@ -646,7 +642,7 @@ class LoopMachine:
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
         self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
         vol = self.get_1m_volatility()
-        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%, 1m volatility: {vol:.4f}')
+        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
         if percent_change < 0:
             self.last_order_price_change.config(foreground="red")
         else:
