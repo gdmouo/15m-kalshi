@@ -700,29 +700,13 @@ class LoopMachine:
                 self.toggle_execution_loop()
                 self.force_sell_button.configure(state='normal')
                 return
-            fill_count = self.attempt_order(api, side, bid, market_ticker, count, INTEND_SELL, False, FILL_OR_KILL)
-            self.write_to_machine(f'Filled {fill_count} contracts.')
-            if (fill_count > 0.0):
-                messagebox.showinfo(
-                    "Order result",
-                    f"Order successful.\n",
-                    f"{fill_count} sold.",
-                )
-                self.force_sell_button.configure(state='disabled')
-                return
-            else:
-                messagebox.showinfo(
-                    "Order result",
-                    f"Order failed. 0 filled.\n"
-                    "0 filled.",
-                )
-                self.force_sell_button.configure(state='disabled')
-                return
+            fill_count = self.attempt_order(api, side, bid, market_ticker, count, INTEND_SELL, False, IMMEDIATE_OR_CANCEL)
+            self.review_sell(fill_count, count)
         except Exception as exc:
             messagebox.showinfo(
-                "Order result",
-                f"Order failed. 0 filled.\n"
-                f"{str(exc)}",
+                "Hi.",
+                "Attempted. Check status.",
+                "Yerp."
             )
             self.force_sell_button.configure(state='disabled')
             return
