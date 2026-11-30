@@ -37,7 +37,7 @@ class WinEstimator:
             self.tag = "SOL"
         elif self.series == "KXXRP15M":
             self.tag = "XRP"
-        elif self.series == "KXDOGE15 ":
+        elif self.series == "KXDOGE15":
             self.tag = "DOGE"
         elif self.series == "KXZEC15M":
             self.tag = "ZEC"
