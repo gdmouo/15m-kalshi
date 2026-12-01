@@ -8,7 +8,7 @@ PRODUCTION_URL = 'https://external-api.kalshi.com/trade-api/v2'
 COINBASE_URL = 'https://api.exchange.coinbase.com'
 
 KELLY_FRACTION = 0.25
-DEFAULT_FEE_CENTS = '0'
+DEFAULT_FEE_CENTS = '0.0'
 
 if getattr(sys, "frozen", False):
     project_dir = Path(sys.executable).resolve().parent.parent
