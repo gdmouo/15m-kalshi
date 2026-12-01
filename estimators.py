@@ -1,5 +1,4 @@
 import numpy as np
-from arch import arch_model
 from datetime import datetime, timezone
 import re
 from websockets.sync.client import connect
@@ -37,7 +36,7 @@ class WinEstimator:
             self.tag = "SOL"
         elif self.series == "KXXRP15M":
             self.tag = "XRP"
-        elif self.series == "KXDOGE15":
+        elif self.series == "KXDOGE15M":
             self.tag = "DOGE"
         elif self.series == "KXZEC15M":
             self.tag = "ZEC"
