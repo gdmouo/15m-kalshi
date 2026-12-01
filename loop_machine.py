@@ -404,6 +404,7 @@ class LoopMachine:
                     self.check_edge(count,limit,estimate)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     self.write_to_machine("Balance verified.")
+                    self.check_min_balance(api.balance,minimum_balance,count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, IMMEDIATE_OR_CANCEL)
                     self.write_to_machine(f'Fill count: {fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
@@ -497,6 +498,13 @@ class LoopMachine:
                 raise MonitorStateError()
             else:
                 return
+
+    def check_min_balance(self, balance, min_balance, estimated_total):
+        et = float(estimated_total)
+        mb = float(min_balance)
+        b = float(balance)
+        if (b - et) < mb:
+            raise Exception('Wager underneath minimum balance')
 
     def get_win_estimates(self, estimation_method, series_ticker):
         if (estimation_method == 'Logonormal'):
