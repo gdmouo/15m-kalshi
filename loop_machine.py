@@ -21,7 +21,11 @@ from market_data import (
     market_price_cents
 )
 
-from estimators import (
+#from estimators import (
+#    WinEstimator
+#)
+
+from win_estimator import (
     WinEstimator
 )
 
