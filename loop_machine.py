@@ -391,6 +391,10 @@ class LoopMachine:
                     intent = INTEND_SELL
                     self.review_attempt(fill_count, side, limit, market_ticker)
                     continue
+                except MonitorStateError:
+                    intent = INTEND_SELL
+                    self.write_to_machine(f'Restarting on {intent}.')
+                    continue
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
                     continue
@@ -455,7 +459,7 @@ class LoopMachine:
             
         if position_present == False:
             if intent is INTEND_SELL:
-                raise MonitorStateError()
+                raise MonitorStateError("No valid order.")
             else:
                 return
         else:
@@ -469,7 +473,7 @@ class LoopMachine:
             if intent is INTEND_SELL:
                 return
             else:
-                raise Exception()
+                raise MonitorStateError()
         else:
             if intent is INTEND_SELL:
                 raise MonitorStateError()
