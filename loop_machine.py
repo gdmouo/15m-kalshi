@@ -380,7 +380,7 @@ class LoopMachine:
                     self.verify_market_positions(api,market_ticker,intent)
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method,series_ticker,INTEND_BUY)
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
-                    up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,self.parent_app.balance,multiplier)
+                    up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,minimum_balance,multiplier)
                     wager, limit, side, estimate = self.select_preferred_side(up_wager,down_wager,up_price,down_price, up_estimate, down_estimate)
                     count, limit = self.get_contract_count(wager, limit)
                     self.check_edge(count,limit,estimate,edge_minimum)

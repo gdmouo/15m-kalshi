@@ -1,6 +1,7 @@
 class KellyCalculator:
-    def calculate(self, estimate, price_cents, balance, multiplier):
+    def calculate(self, estimate, price_cents, min_balance, multiplier):
         e = float(estimate)
+        balance = float(min_balance)
 
         if not 0 <= e <= 1:
             raise ValueError('Win probability percentage must be between 0 and 100%.')
