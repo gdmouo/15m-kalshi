@@ -62,11 +62,6 @@ class LoopMachine:
                 self.root.after(0, lambda result=result: success(result))
         threading.Thread(target=worker, daemon=True).start()
 
-    def build_ui(self):
-        self.build_settings_ui()
-        self.build_last_order_view_ui()
-        self.build_machine_text_box_ui()
-
     def build_settings_ui(self):
         frame = ttk.LabelFrame(self.panel, text='Execution settings', padding=10)
         frame.pack(fill='x', pady=5)
@@ -604,9 +599,9 @@ class LoopMachine:
 
     def calculate_fees(self, count, contract_price):
         fee = float(0.07) * float(count) * float(contract_price) * (float(1) - float(contract_price))
-        fee = Decimal(str(fee)).quantize(
-            Decimal('0.01'), rounding=ROUND_UP
-        )
+        #fee = Decimal(str(fee)).quantize(
+        #    Decimal('0.01'), rounding=ROUND_UP
+        #)
         return fee
 
     def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent, reduce, time_in_force):
@@ -655,13 +650,14 @@ class LoopMachine:
         stop = original_price * (1 - sl)
         percent_change = ((bid/original_price) - 1)
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
-        self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-        vol = self.get_1m_volatility()
-        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
+        #vol = self.get_1m_volatility()
         if percent_change < 0:
+            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
             self.last_order_price_change.config(foreground="red")
         else:
+            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
             self.last_order_price_change.config(foreground="green")
+        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
         if stop < bid < target:
             raise Exception(f'Holding.')
 
