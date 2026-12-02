@@ -400,7 +400,6 @@ class LoopMachine:
                     count, limit = self.get_contract_count(wager, limit)
                     self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
                     self.check_edge(count,limit,estimate)
-                    side, limit, count = self.refresh_order(api,limit,series_ticker,estimation_method,multiplier,intent)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     self.write_to_machine("Balance verified.")
                     self.check_min_balance(self.parent_app.balance,minimum_balance,count * limit)
@@ -408,7 +407,7 @@ class LoopMachine:
                     self.write_to_machine(f'Fill count: {fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
                     intent = INTEND_SELL
-                    continue
+                    continue#
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
                     continue
@@ -461,18 +460,6 @@ class LoopMachine:
                 raise MonitorStateError("All contracts sold or unavailable.")
             else:
                 raise ValueError("Unsettled contracts still available in position.")
-
-    def refresh_order(self, api, limit, series_ticker, estimation_method, multiplier, intent):
-        self.write_to_machine("Refreshing order.")
-        refreshed_market_data,_=self.get_market_data_and_market_ticker(api, series_ticker)
-        refreshed_up_price, refreshed_down_price = self.get_contract_price_in_cents(refreshed_market_data)
-        refreshed_up_estimate, refreshed_down_estimate = self.get_win_estimates(estimation_method,series_ticker)
-        refreshed_up_wager, refreshed_down_wager = self.get_wagers_in_dollars(refreshed_up_price,refreshed_down_price,refreshed_up_estimate,refreshed_down_estimate,self.parent_app.balance,multiplier)
-        refreshed_selected_wager, refreshed_selected_limit, refreshed_selected_side, refreshed_selected_estimate = self.select_preferred_side(refreshed_up_wager,refreshed_down_wager,refreshed_up_price,refreshed_down_price, refreshed_up_estimate, refreshed_down_estimate)
-        refreshed_count, refreshed_selected_limit = self.get_contract_count(refreshed_selected_wager, limit)
-        self.check_edge(refreshed_count,refreshed_selected_limit,refreshed_selected_estimate)
-        self.write_to_machine(f"Refreshed order: side: {refreshed_selected_side}; limit: ${refreshed_selected_limit:.2f}; side: {refreshed_count:.2f}.")
-        return refreshed_selected_side, refreshed_selected_limit, refreshed_count
 
     def get_market_data_and_market_ticker(self, api, series_ticker):
         markets = api.markets(series_ticker)['markets']
