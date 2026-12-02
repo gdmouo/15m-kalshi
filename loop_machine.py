@@ -112,7 +112,7 @@ class LoopMachine:
         row,
         textvariable=self.estimation_method,
         values=[
-            "Logonormal", "Empirical"
+            "Logonormal", "Empirical", "50/50 Mixed"
         ],
         state="readonly",
         width=18
@@ -278,7 +278,7 @@ class LoopMachine:
             self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
 
             estimation_method = settings.get("estimation_method")
-            if estimation_method in ("Logonormal", "Empirical"):
+            if estimation_method in ("Logonormal", "Empirical", "50/50 Mixed"):
                 self.estimation_method.set(estimation_method)
 
             kelly_fraction = settings.get("kelly_fraction")
@@ -402,7 +402,6 @@ class LoopMachine:
                     self.check_edge(count,limit,estimate)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     self.write_to_machine("Balance verified.")
-                    self.check_min_balance(self.parent_app.balance,minimum_balance,count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, IMMEDIATE_OR_CANCEL)
                     self.write_to_machine(f'Fill count: {fill_count}')
                     self.review_attempt(fill_count, side, limit, market_ticker)
@@ -415,8 +414,6 @@ class LoopMachine:
                     self.write_to_machine(f'{e} Restarting.')
                     continue
             else:
-                #enable force sell
-                #enable button
                 try:
                     self.write_to_machine(f'Intent: {intent}')
                     side, market_ticker = self.load_program_order_history()
@@ -435,7 +432,6 @@ class LoopMachine:
                     self.force_sell_button.configure(state='disabled')
                     continue
                 except MonitorStateError:
-                #disable force sell
                     intent = INTEND_BUY
                     self.write_to_machine(f'Restarting on {intent}.')
                     self.force_sell_button.configure(state='disabled')
@@ -447,7 +443,7 @@ class LoopMachine:
                     self.write_to_machine(f'{e} Restarting.')
                     continue
         return
-
+    
     def review_sell(self, fill_count, qty):
         if not (fill_count > 0.0):
             raise ValueError(f'Failed to sell, restarting loop.')
@@ -497,27 +493,19 @@ class LoopMachine:
             else:
                 return
 
-    def check_min_balance(self, balance, min_balance, estimated_total):
-        et = Decimal(estimated_total)
-        mb = Decimal(min_balance)
-        b = Decimal(balance)
-
-        if not all(value.is_finite() for value in (et, mb, b)):
-            raise ValueError("Amounts must be finite")
-
-        if et < 0:
-            raise ValueError("Wager total cannot be negative")
-
-        if b - et < mb:
-            raise ValueError("Wager would leave balance below the minimum")
-
     def get_win_estimates(self, estimation_method, series_ticker):
         if (estimation_method == 'Logonormal'):
             estimator = WinEstimator(self.parent_app.api, series_ticker)
             up_win_estimate = estimator.prob_above_lognormal()
-        else:
+        elif (estimation_method == 'Empirical'):
             estimator = WinEstimator(self.parent_app.api, series_ticker)
             up_win_estimate = estimator.prob_above_empirical()
+        else:
+            log_estimator = WinEstimator(self.parent_app.api, series_ticker)
+            log_up_win_estimate = log_estimator.prob_above_lognormal()
+            emp_estimator = WinEstimator(self.parent_app.api, series_ticker)
+            emp_up_win_estimate = emp_estimator.prob_above_empirical()
+            up_win_estimate = (Decimal(0.5) * Decimal(log_up_win_estimate)) + (Decimal(0.5) * Decimal(emp_up_win_estimate))
 
         return up_win_estimate, 1 - up_win_estimate
 
@@ -742,7 +730,7 @@ class LoopMachine:
             )
             if not confirmed:
                 return
-            fill_count = self.attempt_order(api, side, bid, market_ticker, count, INTEND_SELL, False, IMMEDIATE_OR_CANCEL)
+            fill_count = self.attempt_order(api, side, bid, market_ticker, count, INTEND_SELL, True, IMMEDIATE_OR_CANCEL)
             self.review_sell(fill_count, count)
         except Exception as exc:
             messagebox.showinfo(
