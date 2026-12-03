@@ -57,7 +57,19 @@ class LoopApp:
 
     def build_ui(self):
         self.build_layout()
+        self.panel1.columnconfigure(1, weight=1)
         self.build_auth()
+        self.build_right_panel()
+        #self.build_layout()
+        #self.build_auth()
+
+    def build_right_panel(self):
+        self.right_panel = ttk.LabelFrame(self.panel1, text="Overview", padding=10)
+        self.right_panel.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=6)
+
+        ttk.Label(self.right_panel, text="*Note: Kelly wager is calculated using minimum balance as bankroll, as was shown to be more profitable.").pack(anchor="w")
+        ttk.Label(self.right_panel, text="*Note: When remaining minutes <= 2, contract minimum is moved up to 30 cents to avoid purchasing flop contracts. Otherwise, it is set at 8 cents, alongside the max of 93 cents.").pack(anchor="w")
+        ttk.Label(self.right_panel, text="*Note: Edge calculating contains an error intentionally left in, as was shown to be more profitable.").pack(anchor="w")
 
     def build_layout(self):
         self.main_frame = ttk.Frame(self.root)
@@ -106,8 +118,12 @@ class LoopApp:
             continue
 
     def build_auth(self):
-        frame = ttk.LabelFrame(self.panel1, text='Kalshi API connection', padding=10)
-        frame.pack(fill='x', pady=6)
+        #frame = ttk.LabelFrame(self.panel1, text='Kalshi API connection', padding=10)
+        #frame.pack(fill='x', pady=6)
+
+        frame = ttk.LabelFrame(self.panel1, text="Kalshi API connection", padding=10)
+        frame.grid(row=0, column=0, sticky="nsew", padx=(0, 5), pady=6)
+
         self.balance_label = ttk.Label(frame, text='Available balance: —', font=('Segoe UI', 14, 'bold'))
         self.balance_label.pack(anchor='w')
 

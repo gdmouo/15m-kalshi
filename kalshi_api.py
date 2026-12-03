@@ -6,11 +6,13 @@ import requests
 from urllib.parse import urlparse, urlencode
 from decimal import Decimal
 import datetime as dt
+import time
 
 from config import (
     DEMO_URL,
     PRODUCTION_URL,
-    SIDE_UP
+    SIDE_UP,
+    GOOD_TILL_CANCELED
 )
 
 class API:

@@ -13,6 +13,12 @@ from config import (
     SIDE_UP,
     SIDE_DOWN,
     IMMEDIATE_OR_CANCEL,
+    GOOD_TILL_CANCELED,
+    ExecutionLoopParams
+)
+
+from kalshi_api import (
+    API
 )
 
 from market_data import (
@@ -371,13 +377,14 @@ class LoopMachine:
             if intent == INTEND_BUY:
                 try:
                     market_data, market_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
-                    self.check_wait_time(market_data, market_wait_time)                 
+                    minutes_remaining = self.get_minutes_remaining(market_data)
+                    self.check_wait_time(minutes_remaining, market_wait_time)                 
                     self.verify_market_positions(api,market_ticker,intent)
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method,series_ticker,INTEND_BUY)
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
                     up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,minimum_balance,multiplier)
                     wager, limit, side, estimate = self.select_preferred_side(up_wager,down_wager,up_price,down_price, up_estimate, down_estimate)
-                    count, limit = self.get_contract_count(wager, limit)
+                    count, limit = self.get_contract_count(wager, limit, minutes_remaining)
                     self.check_edge(count,limit,estimate,edge_minimum)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, IMMEDIATE_OR_CANCEL)
@@ -399,7 +406,12 @@ class LoopMachine:
             else:
                 try:
                     side, market_ticker = self.load_program_order_history()
-                    market_data, _ = self.get_market_data_and_market_ticker(api, series_ticker)
+                    market_data, current_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
+                    if (str(market_ticker) != str(current_ticker)):
+                        intent = INTEND_BUY
+                        self.write_to_machine(f'Restarting on {intent}.')
+                        self.force_sell_button.configure(state='disabled')
+                        continue
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
                     self.force_sell_button.configure(state='normal')
@@ -522,7 +534,7 @@ class LoopMachine:
         edge = fair_price - (price + fees)
         edge = Decimal(edge)
 
-        #edge_minimum = Decimal(self.edge_min_entry.get().strip())
+        edge_minimum = Decimal(self.edge_min_entry.get().strip())
 
         if not (edge >= edge_minimum):
             raise Exception(f"Edge {edge:.2f} < edge_minimum {edge_minimum:.2f}")
@@ -547,7 +559,7 @@ class LoopMachine:
         else:
             raise Exception('No edge.')
 
-    def get_contract_count(self, selected_wager, selected_price):
+    def get_contract_count(self, selected_wager, selected_price, minutes_remaining):
         wager = Decimal(selected_wager)
         limit = Decimal(selected_price)
         
@@ -564,8 +576,14 @@ class LoopMachine:
         if count <= 0.1:
             raise ValueError("Contract count < 0.1.")
 
-        if (limit < 0.08) or (limit > 0.93):
-            raise ValueError("Limit < 0.08.")
+        if minutes_remaining <= 2:
+            min = Decimal(0.30)
+        else:
+            min = Decimal(0.08)
+        if (limit < min):
+            raise ValueError(f'Limit < ${min:.2f}.')
+        elif (limit > 0.93):
+            raise ValueError(f'Limit > $0.93.')
 
         self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
 
@@ -658,6 +676,7 @@ class LoopMachine:
             self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
             self.last_order_price_change.config(foreground="green")
         self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
+
         if stop < bid < target:
             raise Exception(f'Holding.')
 
@@ -686,7 +705,7 @@ class LoopMachine:
             self.last_order_price = last_order_file.get("price", "")
 
             self.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
-            self.last_order_price_label.config(text=f"Price: {last_order_file.get("price", "")}")
+            self.last_order_price_label.config(text=f"Price: ${last_order_file.get("price", "")}")
             self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")} (Total: ${(Decimal(self.last_order_count) * Decimal(self.last_order_price)):.2f})")
             self.last_order_market_label.config(text=f"Ticker: {last_order_file.get("market", "")}")
 
@@ -763,9 +782,9 @@ class LoopMachine:
         messagebox.showinfo(head, text)
         raise ValueError(text)
 
-    def check_wait_time(self, market_data, wait_time):
-        minutes_remaining = self.get_minutes_remaining(market_data)
+    def check_wait_time(self, minutes_remaining, wait_time):
         self.write_to_machine(f'Minutes left: {minutes_remaining:.2f}')
+
         if (wait_time > minutes_remaining):
             raise Exception("Waiting...")
 

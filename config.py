@@ -3,6 +3,10 @@ from pathlib import Path
 import sys
 import datetime as dt
 
+from kalshi_api import (
+    API
+)
+
 DEMO_URL = 'https://external-api.demo.kalshi.co/trade-api/v2'
 PRODUCTION_URL = 'https://external-api.kalshi.com/trade-api/v2'
 COINBASE_URL = 'https://api.exchange.coinbase.com'
@@ -49,6 +53,19 @@ SUPPORTED_CRYPTO = {
     'NEAR': {'name': 'NEAR', 'product': 'NEAR-USD'},
     'HYPE': {'name': 'HYPE', 'product': 'HYPE-USD'},
 }
+
+class ExecutionLoopParams:
+    ticker: str
+    multiplier: float
+    tp: float
+    sl: float
+    api: API
+    bal_min: float
+    bal_max: float
+    estimation_method: str
+    starting_intent: str
+    market_wait_time: float
+    edge_minimum: float
 
 INTEND_BUY = "buy"
 INTEND_SELL = "sell"
