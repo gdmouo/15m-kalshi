@@ -2,11 +2,24 @@
 from pathlib import Path
 import sys
 import datetime as dt
+from dataclasses import dataclass
 
-from kalshi_api import (
-    API
-)
-
+@dataclass
+class ExecutionLoopParams:
+    kelly_fraction: str
+    minimum_balance: str
+    maximum_balance: str
+    estimation_method: str
+    market_wait_time: str
+    edge_minimum: str
+    machine_interval: str
+    tp: str
+    sl: str
+    extension_a: bool
+    extension_b: bool
+    extension_c: bool
+    time_in_force: str
+    
 DEMO_URL = 'https://external-api.demo.kalshi.co/trade-api/v2'
 PRODUCTION_URL = 'https://external-api.kalshi.com/trade-api/v2'
 COINBASE_URL = 'https://api.exchange.coinbase.com'
@@ -25,16 +38,9 @@ project_root = Path(__file__).resolve().parent
 
 SETTINGS_FILE = project_dir / "files/.kellykalshi_settings.json"
 
-MACHINE_A_SETTINGS_FILE = project_dir / "files/.machine_a_settings.json"
 MACHINE_A_ORDER_HISTORY_FILE = project_dir / "files/.machine_a_order_history.json"
-
-MACHINE_B_SETTINGS_FILE = project_dir / "files/.machine_b_settings.json"
 MACHINE_B_ORDER_HISTORY_FILE = project_dir / "files/.machine_b_order_history.json"
-
-MACHINE_C_SETTINGS_FILE = project_dir / "files/.machine_c_settings.json"
 MACHINE_C_ORDER_HISTORY_FILE = project_dir / "files/.machine_c_order_history.json"
-
-MACHINE_D_SETTINGS_FILE = project_dir / "files/.machine_d_settings.json"
 MACHINE_D_ORDER_HISTORY_FILE = project_dir / "files/.machine_d_order_history.json"
 
 KELLY_QUARTER_FRACTION = 0.25
@@ -54,23 +60,26 @@ SUPPORTED_CRYPTO = {
     'HYPE': {'name': 'HYPE', 'product': 'HYPE-USD'},
 }
 
-class ExecutionLoopParams:
-    ticker: str
-    multiplier: float
-    tp: float
-    sl: float
-    api: API
-    bal_min: float
-    bal_max: float
-    estimation_method: str
-    starting_intent: str
-    market_wait_time: float
-    edge_minimum: float
+DEMO = "Demo"
+PRODUCTION = "Production"
+
+LOGONORMAL = "Logonormal"
+EMPIRICAL = "Empirical"
+LOG_EMP = "Log BUY Emp SELL"
+
+BTC_S_TICKER = "KXBTC15M"
+ETH_S_TICKER = "KXETH15M"
+SOL_S_TICKER = "KXSOL15M"
+XRP_S_TICKER = "KXXRP15M"
 
 INTEND_BUY = "buy"
 INTEND_SELL = "sell"
 SIDE_UP = "up"
 SIDE_DOWN = "down"
+
+FULL_KELLY = "Full (100%)"
+HALF_KELLY = "Half (50%)"
+QUARTER_KELLY = "Quarter (25%)"
 
 def utc_datetime(value):
     if not value:

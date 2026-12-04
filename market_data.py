@@ -3,6 +3,9 @@ import math
 import datetime as dt
 import requests
 import statistics
+import json
+import threading
+import time
 
 from config import (
     SUPPORTED_CRYPTO,
@@ -10,6 +13,161 @@ from config import (
     SIDE_UP,
     utc_datetime
 )
+
+
+class _CoinbaseFeed:
+    """Share a live ticker and completed candle history across machines."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._products = tuple(dict.fromkeys(
+            settings['product'] for settings in SUPPORTED_CRYPTO.values()
+        ))
+        self._started = False
+        self._prices = {}
+        self._candles = {}
+        self._ticker_error = None
+        self._candle_errors = {}
+
+    def snapshot(self, product):
+        with self._lock:
+            if not self._started:
+                try:
+                    from websocket import create_connection, WebSocketException
+                except ImportError as exc:
+                    raise RuntimeError('Install websocket-client to use the Coinbase feed.') from exc
+
+                threading.Thread(
+                    target=self._run_ticker,
+                    args=(create_connection, WebSocketException),
+                    daemon=True,
+                ).start()
+                for product_id in self._products:
+                    threading.Thread(
+                        target=self._run_candles, args=(product_id,), daemon=True
+                    ).start()
+                self._started = True
+
+            price = self._prices.get(product)
+            candles = self._candles.get(product)
+            ticker_error = self._ticker_error
+            candle_error = self._candle_errors.get(product)
+
+        now = time.time()
+        if price is None or now - price[1] > 30:
+            detail = ticker_error or 'waiting for a recent trade'
+            raise ValueError(f'Coinbase {product} ticker unavailable: {detail}.')
+        if candles is None or now - (candles[0] + 60) > 120:
+            detail = candle_error or 'waiting for recent completed candles'
+            raise ValueError(f'Coinbase {product} candle history unavailable: {detail}.')
+        return price[0], list(candles[1]), candles[2]
+
+    def _run_ticker(self, connect, websocket_error):
+        subscription = json.dumps({
+            'type': 'subscribe',
+            'product_ids': self._products,
+            'channels': ['ticker', 'heartbeat'],
+        })
+        retry_delay = 1
+        while True:
+            socket = None
+            try:
+                socket = connect('wss://ws-feed.exchange.coinbase.com', timeout=10)
+                socket.send(subscription)
+                while True:
+                    raw = socket.recv()
+                    if not raw:
+                        raise OSError('Coinbase closed the WebSocket')
+                    message = json.loads(raw)
+                    if message.get('type') == 'error':
+                        raise OSError(message.get('message') or 'Coinbase subscription error')
+                    if message.get('type') == 'heartbeat':
+                        retry_delay = 1
+                    if message.get('type') == 'ticker':
+                        self._store_price(message)
+            except (OSError, ValueError, websocket_error) as exc:
+                with self._lock:
+                    self._prices.clear()
+                    self._ticker_error = str(exc)
+            finally:
+                if socket is not None:
+                    socket.shutdown()
+
+            time.sleep(retry_delay)
+            retry_delay = min(30, retry_delay * 2)
+
+    def _store_price(self, message):
+        product = message.get('product_id')
+        if product not in self._products:
+            return
+        try:
+            price = float(message['price'])
+            traded_at = utc_datetime(message['time']).timestamp()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return
+        if not math.isfinite(price) or price <= 0 or traded_at > time.time() + 5:
+            return
+
+        with self._lock:
+            previous = self._prices.get(product)
+            if previous is None or traded_at >= previous[1]:
+                self._prices[product] = (price, traded_at)
+                self._ticker_error = None
+
+    def _run_candles(self, product):
+        with requests.Session() as session:
+            while True:
+                # Use the minute at request time so an in-progress candle
+                # cannot become eligible while the request is in flight.
+                cutoff = int(time.time() // 60) * 60
+                try:
+                    response = session.get(
+                        f'{COINBASE_URL}/products/{product}/candles',
+                        params={'granularity': 60},
+                        timeout=(5, 15),
+                    )
+                    response.raise_for_status()
+                    history = self._candle_statistics(response.json(), cutoff)
+                except (requests.RequestException, TypeError, ValueError) as exc:
+                    with self._lock:
+                        self._candle_errors[product] = str(exc)
+                    time.sleep(15)
+                    continue
+
+                with self._lock:
+                    self._candles[product] = history
+                    self._candle_errors.pop(product, None)
+
+                next_refresh = (int(time.time() // 60) + 1) * 60 + 3
+                time.sleep(max(0, next_refresh - time.time()))
+
+    @staticmethod
+    def _candle_statistics(candles, cutoff):
+        if not isinstance(candles, list):
+            raise ValueError('Unexpected Coinbase candle response')
+        closes = {}
+        for candle in candles:
+            if not isinstance(candle, (list, tuple)) or len(candle) < 5:
+                continue
+            timestamp, price = int(candle[0]), float(candle[4])
+            if timestamp < cutoff and math.isfinite(price) and price > 0:
+                closes[timestamp] = price
+
+        times = sorted(closes)
+        returns = tuple(
+            math.log(closes[b]) - math.log(closes[a])
+            for a, b in zip(times, times[1:]) if b - a == 60
+        )
+        if len(returns) < 60:
+            raise ValueError('Fewer than 60 adjacent one-minute returns')
+        sigma = statistics.stdev(returns)
+        if not math.isfinite(sigma) or sigma <= 0:
+            raise ValueError('Invalid measured volatility')
+        return times[-1], returns, sigma
+
+
+_coinbase = _CoinbaseFeed()
+
 
 class MarketData:
     def identify_crypto(self, market):
@@ -65,25 +223,7 @@ class MarketData:
         if minutes_left > 24 * 60:
             raise ValueError('This short-horizon crypto model only supports markets closing within 24 hours.')
 
-        ticker_response = requests.get(f'{COINBASE_URL}/products/{product}/ticker', timeout=15)
-        ticker_response.raise_for_status()
-        spot = float(ticker_response.json()['price'])
-        if not math.isfinite(spot) or spot <= 0:
-            raise ValueError('Invalid Coinbase spot price.')
-        candles_response = requests.get(f'{COINBASE_URL}/products/{product}/candles',
-                                        params={'granularity': 60}, timeout=15)
-        candles_response.raise_for_status()
-        candles = sorted(candles_response.json(), key=lambda row: row[0])
-        candles = [c for c in candles if len(c) >= 5 and float(c[4]) > 0]
-        current_minute = int(now.timestamp() // 60) * 60
-        closes = [(int(c[0]), float(c[4])) for c in candles if int(c[0]) < current_minute]
-        returns = [math.log(b[1] / a[1]) for a, b in zip(closes, closes[1:])
-                if b[0] - a[0] == 60]
-        if len(returns) < 60:
-            raise ValueError(f'Not enough consecutive historical {symbol} minute candles to estimate volatility.')
-        sigma_minute = statistics.stdev(returns)
-        if not math.isfinite(sigma_minute) or sigma_minute <= 0:
-            raise ValueError('Invalid measured volatility; cannot estimate probability.')
+        spot, returns, sigma_minute = _coinbase.snapshot(product)
         z = math.log(strike / spot) / (sigma_minute * math.sqrt(minutes_left))
         cdf = 0.5 * (1 + math.erf(z / math.sqrt(2)))
         p_yes = 1 - cdf if direction == 'above' else cdf
@@ -97,7 +237,7 @@ class MarketData:
             'sigma_minute': sigma_minute,
             'sample_count': len(returns),
             'returns': returns,
-            'source': f'Coinbase Exchange {product} ticker and 1-minute candles',
+            'source': f'Coinbase Exchange {product} WebSocket ticker and cached 1-minute candles',
             'warning': (
                 'Exploratory zero-drift lognormal model only. '
                 'Coinbase prices may NOT match Kalshi settlement index.'

@@ -13,12 +13,14 @@ from config import (
     SIDE_UP,
     SIDE_DOWN,
     IMMEDIATE_OR_CANCEL,
+    FULL_KELLY,
+    QUARTER_KELLY,
+    HALF_KELLY,
+    LOGONORMAL,
+    EMPIRICAL,
+    LOG_EMP,
     GOOD_TILL_CANCELED,
     ExecutionLoopParams
-)
-
-from kalshi_api import (
-    API
 )
 
 from market_data import (
@@ -34,27 +36,69 @@ from kelly import (
 )
 
 class LoopMachine:
-    def __init__(self, root, panel, parent_app, settings_file_path, order_history_path):
+    def __init__(self, root, panel, parent_app, params, order_history_path, series_ticker):
         self.loop_thread = threading.Event()
         self.loop_index = 0
         self.loop_running = False
-        self.last_order_ticker = ""
+
+        self.last_order_market_ticker = ""
         self.last_order_side = ""
         self.last_order_count = 0
         self.last_order_price = 0
+
         self.panel = panel
         self.root = root
-        self.last_order_percent_change = None
         self.parent_app = parent_app
-        self.settings_file = settings_file_path
         self.order_file = order_history_path
+        self.series_ticker = series_ticker
 
+        self.kelly_fraction = ""
+        self.minimum_balance = 0
+        self.maximum_balance = 0
+        self.estimation_method = ""
+        self.market_wait_time = 0
+        self.edge_minimum = 0
+        self.machine_interval = 5
+        self.tp = 100
+        self.sl = 100
+        self.extension_a = False
+        self.extension_b = False
+        self.extension_c = False
+        self.time_in_force = ""
+
+        self.update_settings(params)
         self.build_ui()
 
-        self.load_settings()
+    def update_settings(self, params):
+        self.kelly_fraction = params.kelly_fraction
+        if params.minimum_balance != "":
+            self.minimum_balance = Decimal(params.minimum_balance)
+
+        if params.maximum_balance != "":
+            self.maximum_balance = Decimal(params.maximum_balance)
+
+        if params.market_wait_time != "":
+            self.market_wait_time = Decimal(params.market_wait_time)
+
+        if params.edge_minimum != "":
+            self.edge_minimum = Decimal(params.edge_minimum)
+
+        if params.machine_interval != "":
+            self.machine_interval = Decimal(params.machine_interval)
+
+        if params.tp != "":
+            self.tp = Decimal(params.tp)
+
+        if params.sl != "":
+            self.sl = Decimal(params.sl)
+
+        self.estimation_method = params.estimation_method
+        self.extension_a = params.extension_a
+        self.extension_b = params.extension_b
+        self.extension_c = params.extension_c
+        self.time_in_force = params.time_in_force
 
     def build_ui(self):
-        self.build_settings_ui()
         self.build_last_order_view_ui()
         self.build_machine_text_box_ui()
 
@@ -68,109 +112,9 @@ class LoopMachine:
                 self.root.after(0, lambda result=result: success(result))
         threading.Thread(target=worker, daemon=True).start()
 
-    def build_settings_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Execution settings', padding=10)
-        frame.pack(fill='x', pady=5)
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.execute_loop_button = ttk.Button(row, text='Execute', command=self.toggle_execution_loop)
-        self.execute_loop_button.pack(side='left')
-        ttk.Label(row, text='Run every: ').pack(side='left', padx=12)
-        self.sec_entry = ttk.Entry(
-                row,
-                width=10,
-            )
-        self.sec_entry.pack(side='left', fill='x', expand=False)
-        self.sec_entry.insert(0, '5')
-        ttk.Label(row, text='seconds').pack(side='left', padx=12)
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Balance minimum').pack(side='left')
-        self.bal_min_entry = ttk.Entry(row, width=7)
-        self.bal_min_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Balance maximum').pack(side='left')
-        self.bal_max_entry = ttk.Entry(row, width=7)
-        self.bal_max_entry.pack(side='left', padx=5)
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Start on: ').pack(side='left')
-        self.monitor_side = tk.StringVar(value='buy')
-        self.button_one = ttk.Radiobutton(row, text='BUY', variable=self.monitor_side, value=INTEND_BUY,
-                        command=None)
-        self.button_one.pack(side='left', padx=5)
-        self.button_two = ttk.Radiobutton(row, text='SELL', variable=self.monitor_side, value=INTEND_SELL,
-                        command=None)
-        self.button_two.pack(side='left', padx=5)
-
-        ttk.Label(row, text='Edge min:').pack(side='left')
-        self.edge_min_entry = ttk.Entry(row, width=7)
-        self.edge_min_entry.pack(side='left', padx=5)
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Estimation method: ', width = 17).pack(side='left')
-        
-        self.estimation_method = tk.StringVar(value="Standard Logistical")
-
-        self.estimation_method_combo = ttk.Combobox(
-        row,
-        textvariable=self.estimation_method,
-        values=[
-            "Logonormal", "Empirical", "Log BUY Emp SELL"
-        ],
-        state="readonly",
-        width=18
-        )
-        self.estimation_method_combo.pack(side="left")
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text="Kelly Fraction:", width=14).pack(side="left")
-        self.kelly_fraction = tk.StringVar(value="Quarter (25%)")
-        self.kelly_fraction_combo = ttk.Combobox(
-        row,
-        textvariable=self.kelly_fraction,
-        values=[
-            "Full (100%)",
-            "Half (50%)",
-            "Quarter (25%)",
-        ],
-        state="readonly",
-        width=18
-        )
-        self.kelly_fraction_combo.pack(side="left")
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Series ticker:', width = 14).pack(side='left')
-        self.series_ticker_entry = tk.StringVar(value="KXBTC15M")
-
-        self.series_ticker_entry_combo = ttk.Combobox(
-        row,
-        textvariable=self.series_ticker_entry,
-        values=[
-            "KXBTC15M",
-            "KXETH15M",
-            "KXSOL15M",
-            "KXXRP15M",
-        ],
-        state="readonly",
-        width=18
-        )
-        self.series_ticker_entry_combo.pack(side="left")
-
-        row = ttk.Frame(frame); row.pack(fill='x')
-        ttk.Label(row, text='Take profit %').pack(side='left')
-        self.tp_entry = ttk.Entry(row, width=7)
-        self.tp_entry.insert(0, '50')
-        self.tp_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Stop loss %').pack(side='left')
-        self.sl_entry = ttk.Entry(row, width=7)
-        self.sl_entry.insert(0, '50')
-        self.sl_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Market wait time').pack(side='left')
-        self.market_wait_time = ttk.Entry(row, width=7)
-        self.market_wait_time.insert(0, '12')
-        self.market_wait_time.pack(side='left', padx=5)
-
-    def toggle_execution_loop(self):
-        self.save_settings_to_file()
-                
+    def toggle_execution_loop(self):   
         try:
-            ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time,edge_minimum = self.get_execution_loop_param()
+            ticker, multiplier, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time, edge_minimum, interval, tp, sl, time_in_force = self.get_execution_loop_param()
         except Exception as exc:
             self.send_error('Error: ', exc)
 
@@ -178,195 +122,78 @@ class LoopMachine:
             self.write_to_machine('Halting')
             self.loop_thread.set()
             self.loop_running = False
-            self.reenable_all_ui_buttons()
-            self.execute_loop_button.config(text="Execute")
             return
-
-        interval = Decimal(5.0)
-
-        try: 
-            interval = Decimal(self.sec_entry.get().strip())
-        except:
-            self.write_to_machine('Interval entered invalid, 5.0 automatically set.')
 
         self.loop_thread.clear()
         self.loop_running = True
-        self.disable_all_ui_buttons()
-        self.execute_loop_button.config(text="Halt")
 
         def worker():
             try:
-                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, take_profit_percentage=tp, stop_loss_percentage=sl, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time,edge_minimum=edge_minimum)
+                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time,edge_minimum=edge_minimum, take_profit_percentage=tp,stop_loss_percentage=sl,time_in_force=time_in_force)
             except Exception as exc:
                 self.send_error('Error: ', exc)          
             finally:
                 self.loop_index = 0
                 self.loop_thread.set()
-                self.reenable_all_ui_buttons()
-                self.execute_loop_button.config(text="Execute")
-                self.exit_running = False
+                self.loop_running = False
                 self.root.after(0, lambda: None)
         threading.Thread(target=worker, daemon=True).start()
-
-    def save_settings_to_file(self):
-        settings = {
-            "kelly_fraction": self.kelly_fraction.get(),
-            "min_bal": str(self.bal_min_entry.get().strip()),
-            "max_bal": str(self.bal_max_entry.get().strip()),
-            "tp_entry": str(self.tp_entry.get().strip()),
-            "sl_entry": str(self.sl_entry.get().strip()),
-            "estimation_method": str(self.estimation_method.get()),
-            "buy_or_sell": str(self.monitor_side.get()),
-            "series_ticker": str(self.series_ticker_entry.get()),
-            "market_wait_time": str(self.market_wait_time.get()),
-            "edge_minimum": str(self.edge_min_entry.get())
-        }
-
-        with open(self.settings_file, "w", encoding="utf-8") as file:
-            json.dump(settings, file, indent=4)
-
-    def load_settings(self):
-        if not self.settings_file.exists():
-            return
-        
-        try:
-            with open(self.settings_file, "r", encoding="utf-8") as file:
-                settings = json.load(file)
-
-            self.market_wait_time.delete(0, tk.END)
-            self.market_wait_time.insert(
-                0, settings.get("market_wait_time","")
-            )
-
-            self.bal_min_entry.delete(0, tk.END)
-            self.bal_min_entry.insert(
-                0, settings.get("min_bal", "")
-            )
-
-            self.bal_max_entry.delete(0, tk.END)
-            self.bal_max_entry.insert(
-                0, settings.get("max_bal", "")
-            )
-
-            self.edge_min_entry.delete(0, tk.END)
-            self.edge_min_entry.insert(
-                0, settings.get("edge_minimum", "")
-            )
-
-            self.tp_entry.delete(0, tk.END)
-            self.tp_entry.insert(
-                0, settings.get("tp_entry", "")
-            )
-
-            self.sl_entry.delete(0, tk.END)
-            self.sl_entry.insert(
-                0, settings.get("sl_entry", "")
-            )
-
-            series_ticker = settings.get("series_ticker")
-            if series_ticker in ("KXBTC15M",
-                                    "KXETH15M","KXSOL15M",
-                                    "KXXRP15M"):
-                self.series_ticker_entry.set(series_ticker)
-
-            self.monitor_side.set(settings.get("buy_or_sell", 'buy'))
-
-            estimation_method = settings.get("estimation_method")
-            if estimation_method in ("Logonormal", "Empirical", "Log BUY Emp SELL"):
-                self.estimation_method.set(estimation_method)
-
-            kelly_fraction = settings.get("kelly_fraction")
-            if kelly_fraction in ("Quarter (25%)", "Half (50%)", "Full (100%)"):
-                self.kelly_fraction.set(kelly_fraction)
-
-        except (OSError, ValueError) as exc:
-            self.send_error('Error: ',exc)
 
     def get_execution_loop_param(self):
         if not self.parent_app.api:
             self.send_error('Error: ', 'Not connected to API.')
         api = self.parent_app.api
-        ticker = self.series_ticker_entry.get().strip()
-
-        if not ticker:
-            raise ValueError('Ticker not set.')
-
-        kelly_fraction = self.kelly_fraction.get()
-        if kelly_fraction == "Full (100%)":
-            multiplier = 1.0
-
-        elif kelly_fraction == "Half (50%)":
-            multiplier = 0.5
-
-        elif kelly_fraction == "Quarter (25%)":
-            multiplier = 0.25
+        ticker = self.series_ticker
 
         try:
-            tp = Decimal(self.tp_entry.get()) / 100
-            sl = Decimal(self.sl_entry.get()) / 100
+            tp = self.tp / 100
+            sl = self.sl / 100
 
             if not all(v.is_finite() for v in (tp, sl)) or tp <= 0 or not 0 < sl:
                 raise ValueError('tp and sl invalid.')
         except (InvalidOperation, ValueError):
             raise ValueError('tp and sl invalid.')
 
+        if not ticker:
+            raise ValueError('Ticker not set.')
+
+        kelly_fraction = self.kelly_fraction
+
+        if kelly_fraction == FULL_KELLY:
+            multiplier = 1.0
+
+        elif kelly_fraction == HALF_KELLY:
+            multiplier = 0.5
+
+        elif kelly_fraction == QUARTER_KELLY:
+            multiplier = 0.25
+
         balance = Decimal(self.parent_app.balance)
 
         try: 
-            bal_min = Decimal(str(self.bal_min_entry.get().strip()))
-            bal_max = Decimal(str(self.bal_max_entry.get().strip()))
+            bal_min = self.minimum_balance
+            bal_max = self.maximum_balance
         except (InvalidOperation, ValueError):
                 raise ValueError('bal_min and bal_max invalid.')
 
         if not all(v.is_finite() for v in (bal_min, bal_max)) or not bal_min < balance or not bal_max > balance:
             raise ValueError('bal_min and bal_max invalid.')
 
-        estimation_method = self.estimation_method.get()
+        estimation_method = self.estimation_method
+        starting_intent = INTEND_BUY
+        market_wait_time = self.market_wait_time
+        edge_minimum = self.edge_minimum
+        interval = self.machine_interval
+        time_in_force = self.time_in_force
 
-        starting_intent = self.monitor_side.get()
-
-        market_wait_time = Decimal(str(self.market_wait_time.get()))
-
-        edge_minimum = Decimal(self.edge_min_entry.get().strip())
-
-        return ticker, multiplier, tp, sl, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time,edge_minimum
-
-    def reenable_all_ui_buttons(self):
-        self.sec_entry.configure(state='normal')
-        self.kelly_fraction_combo.configure(state='normal')
-        self.series_ticker_entry_combo.configure(state='normal')
-        self.tp_entry.configure(state='normal')
-        self.sl_entry.configure(state='normal')
-        self.bal_max_entry.configure(state='normal')
-        self.bal_min_entry.configure(state='normal')
-        self.button_one.configure(state='normal')
-        self.button_two.configure(state='normal')
-        self.estimation_method_combo.configure(state='normal')
-        self.market_wait_time.configure(state='normal')
-        self.edge_min_entry.configure(state='normal')
-
-    def disable_all_ui_buttons(self):
-        self.sec_entry.configure(state='disabled')
-        self.kelly_fraction_combo.configure(state='disabled')
-        self.series_ticker_entry_combo.configure(state='disabled')
-        self.tp_entry.configure(state='disabled')
-        self.sl_entry.configure(state='disabled')
-        self.bal_max_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.button_one.configure(state='disabled')
-        self.button_two.configure(state='disabled')
-        self.estimation_method_combo.configure(state='disabled')
-        self.market_wait_time.configure(state='disabled')
-        self.edge_min_entry.configure(state='disabled')
+        return ticker, multiplier, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time, edge_minimum, interval, tp, sl, time_in_force
 
     def execution_loop(self, interval, series_ticker, 
-                       multiplier, take_profit_percentage, stop_loss_percentage, 
-                       api, minimum_balance, maximum_balance, starting_intent,
-                       estimation_method, market_wait_time,edge_minimum):
+                       multiplier, api, minimum_balance, maximum_balance, starting_intent,
+                       estimation_method, market_wait_time,edge_minimum,take_profit_percentage, stop_loss_percentage,time_in_force):
         intent = starting_intent
 
-        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, {(take_profit_percentage*100):.2f}% take profit, {(stop_loss_percentage*100):.2f}% stop loss amount, ${minimum_balance:.2f} minimum, and ${maximum_balance:.2f} max.")
+        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, ${minimum_balance:.2f} minimum, and ${maximum_balance:.2f} max.")
 
         while not self.loop_thread.wait(interval):
             if Decimal(self.parent_app.balance) <= minimum_balance or (Decimal(self.parent_app.balance) >= maximum_balance):
@@ -382,20 +209,24 @@ class LoopMachine:
                     self.verify_market_positions(api,market_ticker,intent)
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method,series_ticker,INTEND_BUY)
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
-                    up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,minimum_balance,multiplier)
+                    if self.extension_a == True:
+                        balance = minimum_balance
+                    else:
+                        balance = self.parent_app.balance
+                    up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,balance,multiplier)
                     wager, limit, side, estimate = self.select_preferred_side(up_wager,down_wager,up_price,down_price, up_estimate, down_estimate)
                     count, limit = self.get_contract_count(wager, limit, minutes_remaining)
                     self.check_edge(count,limit,estimate,edge_minimum)
                     self.verify_index_balance(api, market_ticker, count * limit)
-                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, IMMEDIATE_OR_CANCEL)
-                    if not (fill_count > 0.0):
-                        raise Exception('Failed to buy.')
-                    intent = INTEND_SELL
-                    self.review_attempt(fill_count, side, limit, market_ticker)
+                    fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, time_in_force)
+                    #if not (fill_count > 0.0):
+                    #    raise Exception('Failed to buy.')
+                    #intent = INTEND_SELL
+                    self.review_attempt(fill_count, side, limit, market_ticker, time_in_force, count)
                     continue
-                except MonitorStateError:
+                except MonitorStateError as exc:
                     intent = INTEND_SELL
-                    self.write_to_machine(f'Restarting on {intent}.')
+                    self.write_to_machine(f'{exc} Restarting on {intent}.')
                     continue
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
@@ -409,7 +240,7 @@ class LoopMachine:
                     market_data, current_ticker = self.get_market_data_and_market_ticker(api, series_ticker)
                     if (str(market_ticker) != str(current_ticker)):
                         intent = INTEND_BUY
-                        self.write_to_machine(f'Restarting on {intent}.')
+                        self.write_to_machine(f'{str(market_ticker)} != {str(current_ticker)}. Restarting on {intent}.')
                         self.force_sell_button.configure(state='disabled')
                         continue
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
@@ -465,33 +296,29 @@ class LoopMachine:
             position_present = True
             
         if position_present == False:
-            if intent is INTEND_SELL:
+            if intent == INTEND_SELL:
                 raise MonitorStateError("No valid order.")
             else:
                 return
         else:
-            if intent is INTEND_BUY:
-                raise Exception("Order already exists.")
-
-        position = positions[0]
-        market_exposure = Decimal(str(position['market_exposure_dollars']))
-            
-        if market_exposure > 0.0:
-            if intent is INTEND_SELL:
-                return
+            position = positions[0]
+            market_exposure = Decimal(str(position['market_exposure_dollars']))
+            if intent == INTEND_BUY:
+                if market_exposure > 0.0:
+                    raise MonitorStateError('Found valid previous order.')
+                else:
+                    raise Exception("Order already exists.")
             else:
-                raise MonitorStateError()
-        else:
-            if intent is INTEND_SELL:
-                raise MonitorStateError()
-            else:
-                return
+                if market_exposure > 0.0:
+                    return
+                else:
+                    raise MonitorStateError("Invalid.")
 
     def get_win_estimates(self, estimation_method, series_ticker,intent):
-        if (estimation_method == 'Logonormal'):
+        if (estimation_method == LOGONORMAL):
             estimator = WinEstimator(self.parent_app.api, series_ticker)
             up_win_estimate = estimator.prob_above_lognormal()
-        elif (estimation_method == 'Empirical'):
+        elif (estimation_method == EMPIRICAL):
             estimator = WinEstimator(self.parent_app.api, series_ticker)
             up_win_estimate = estimator.prob_above_empirical()
         else:
@@ -523,21 +350,24 @@ class LoopMachine:
         self.write_to_machine(f'UP wager: ${kelly_up_wager:.2f}; DOWN wager: ${kelly_down_wager:.2f}')
         return kelly_up_wager, kelly_down_wager
 
-    #todo: consistent params for edge minimum
     def check_edge(self, count, limit, estimate, edge_minimum):
         price = Decimal(limit)
         fair_price = Decimal(estimate)
         fees = self.calculate_fees(count, limit)
         fees = Decimal(fees)
-        #dec_count = Decimal(count)
-        #fees = fees/dec_count
+
+        if self.extension_c == False:
+            dec_count = Decimal(count)
+            fees = Decimal(str(fees)).quantize(
+                    Decimal('0.01'), rounding=ROUND_UP
+                )
+            fees = fees/dec_count
+
         edge = fair_price - (price + fees)
         edge = Decimal(edge)
 
-        edge_minimum = Decimal(self.edge_min_entry.get().strip())
-
         if not (edge >= edge_minimum):
-            raise Exception(f"Edge {edge:.2f} < edge_minimum {edge_minimum:.2f}")
+            raise Exception(f"Edge {edge:.4f} < edge_minimum {edge_minimum:.4f}")
 
         self.write_to_machine(f"Edge {edge:.2f} >= edge_minimum {edge_minimum:.2f}")
 
@@ -548,7 +378,7 @@ class LoopMachine:
         up_edge = Decimal(up_estimate) - up_price_cents
         down_edge = Decimal(down_estimate) - down_price_cents
 
-        if (up_edge > down_edge) and (up_edge > 0):
+        if (up_edge >= down_edge) and (up_edge > 0):
                 if up_price:
                     self.write_to_machine(f'Wager: ${kelly_up_wager:.2f}; Limit: ${(up_price/100):.2f}; Side: {SIDE_UP}')
                 return kelly_up_wager, up_price, SIDE_UP, up_estimate
@@ -576,14 +406,14 @@ class LoopMachine:
         if count <= 0.1:
             raise ValueError("Contract count < 0.1.")
 
-        if minutes_remaining <= 2:
+        if minutes_remaining <= 2 and self.extension_b == True:
             min = Decimal(0.30)
         else:
             min = Decimal(0.08)
         if (limit < min):
             raise ValueError(f'Limit < ${min:.2f}.')
-        elif (limit > 0.93):
-            raise ValueError(f'Limit > $0.93.')
+        elif (limit > 0.96):
+            raise ValueError(f'Limit > $0.96.')
 
         self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
 
@@ -626,6 +456,9 @@ class LoopMachine:
         client_order_id = str(uuid4()) 
         side = selected_side
         limit = selected_limit
+
+        if self.last_order_market_ticker == market_ticker:
+            raise Exception("GOOD TILL CANCELLED order already made. Waiting.")
         
         if intent == INTEND_SELL:
             side = "down" if selected_side == "up" else "down"
@@ -637,12 +470,17 @@ class LoopMachine:
         self.write_to_machine(f'Fill count: {fill_count}')
         return fill_count
 
-    def review_attempt(self, fill_count, selected_side, selected_limit, market_ticker):
-        if not (fill_count > 0.0):
-            raise Exception('Failed to buy.')
+    def review_attempt(self, fill_count, selected_side, selected_limit, market_ticker, time_in_force, count):
+        if str(time_in_force) == str(GOOD_TILL_CANCELED):
+            self.save_program_order_history(selected_side, selected_limit, count.quantize(Decimal("0.01")), market_ticker)
+            self.load_program_order_history()
+            return
+        else:
+            if not (fill_count > 0.0):
+                raise Exception('Failed to buy.')
 
-        self.save_program_order_history(selected_side, selected_limit, fill_count, market_ticker)
-        return
+            self.save_program_order_history(selected_side, selected_limit, fill_count, market_ticker)
+            raise MonitorStateError()
 
     def get_current_bid_and_count(self, api, market_ticker, side_to_sell):
         count = Decimal(str(self.last_order_count))
@@ -658,17 +496,12 @@ class LoopMachine:
     
         return bid, sellable_qty
 
-    def get_1m_volatility(self):
-        estimator = WinEstimator(self.parent_app.api, self.series_ticker_entry.get().strip())
-        return estimator.vol_1m
-
     def review_bid(self, tp, sl, bid, estimate):
         original_price = Decimal(str(self.last_order_price))
         target = original_price * (1 + tp)
         stop = original_price * (1 - sl)
         percent_change = ((bid/original_price) - 1)
         self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
-        #vol = self.get_1m_volatility()
         if percent_change < 0:
             self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
             self.last_order_price_change.config(foreground="red")
@@ -714,7 +547,7 @@ class LoopMachine:
             return None,None
     
     def build_last_order_view_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='View last order (Made in program)', padding=10)
+        frame = ttk.LabelFrame(self.panel, text=f'{self.series_ticker}', padding=10)
         frame.pack(fill='x', pady=5)
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.last_order_side_label = ttk.Label(row, text='Side: -')
@@ -731,13 +564,12 @@ class LoopMachine:
         self.last_order_count_label = ttk.Label(row, text='Count: -')
         self.last_order_count_label.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
-        self.force_sell_button.pack(side='left')
-        self.force_sell_button.configure(state='disabled')
-        #set disabled
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.last_order_market_label = ttk.Label(row, text='Ticker: -')
         self.last_order_market_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
+        self.force_sell_button.pack(side='right')
+        self.force_sell_button.configure(state='disabled')
 
     def force_attempt_sell_all(self):
         self.force_sell_button.configure(state='disabled')
@@ -775,7 +607,7 @@ class LoopMachine:
 
     def write_to_machine(self, text):
         self.app_text.configure(state='normal')
-        self.app_text.insert(1.0, f'[{dt.datetime.now(dt.timezone.utc)}] {text}\n')
+        self.app_text.insert(1.0, f'[{dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")}] {text}\n')
 
     def send_error(self, head, text):
         self.write_to_machine(text)
@@ -785,7 +617,7 @@ class LoopMachine:
     def check_wait_time(self, minutes_remaining, wait_time):
         self.write_to_machine(f'Minutes left: {minutes_remaining:.2f}')
 
-        if (wait_time > minutes_remaining):
+        if (15 - wait_time < minutes_remaining):
             raise Exception("Waiting...")
 
     def get_minutes_remaining(self, market_data):
