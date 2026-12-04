@@ -1,4 +1,2 @@
-<img width="1920" height="1020" alt="Screenshot 2026-11-29 073241" src="https://github.com/user-attachments/assets/fc968410-c376-4f9d-ace4-53ece9c4e277" />
+<img width="1920" height="1019" alt="Screenshot 2026-12-04 080419" src="https://github.com/user-attachments/assets/5e46770c-98b2-4326-b110-75d4740918fb" />
 there r bugs but who cares... nothing matters. also i put a virus in the exe
-
-*coinbase timing out
