@@ -197,7 +197,7 @@ class LoopMachine:
 
         while not self.loop_thread.wait(interval):
             if Decimal(self.parent_app.balance) <= minimum_balance or (Decimal(self.parent_app.balance) >= maximum_balance):
-                return
+                raise Exception("Minimum balance exceeded.")
 
             self.write_to_machine(f'Intent: {intent}')
 
@@ -219,9 +219,6 @@ class LoopMachine:
                     self.check_edge(count,limit,estimate,edge_minimum)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, time_in_force)
-                    #if not (fill_count > 0.0):
-                    #    raise Exception('Failed to buy.')
-                    #intent = INTEND_SELL
                     self.review_attempt(fill_count, side, limit, market_ticker, time_in_force, count)
                     continue
                 except MonitorStateError as exc:
@@ -447,9 +444,6 @@ class LoopMachine:
 
     def calculate_fees(self, count, contract_price):
         fee = float(0.07) * float(count) * float(contract_price) * (float(1) - float(contract_price))
-        #fee = Decimal(str(fee)).quantize(
-        #    Decimal('0.01'), rounding=ROUND_UP
-        #)
         return fee
 
     def attempt_order(self, api, selected_side, selected_limit, market_ticker, count, intent, reduce, time_in_force):
