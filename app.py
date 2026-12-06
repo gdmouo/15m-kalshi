@@ -74,7 +74,7 @@ class LoopApp:
         self.build_settings_ui()
 
     def build_settings_ui(self):
-        frame = ttk.LabelFrame(self.panel1, text="Overview", padding=10)
+        frame = ttk.Frame(self.panel1)
         frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=6)
 
         frame.columnconfigure(0, weight=1, uniform="overview")
@@ -86,9 +86,6 @@ class LoopApp:
 
         right = ttk.LabelFrame(frame, text="Extensions", padding=8)
         right.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
-
-        #frame = ttk.LabelFrame(self.panel1, text="Overview", padding=10)
-        #frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=6)
 
         row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
         self.execute_loop_button = ttk.Button(row, text='Execute', command=self.execute_machines)
@@ -139,10 +136,10 @@ class LoopApp:
         self.enable_m_d_checkbox.pack(side='left')
 
         row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Balance minimum').pack(side='left')
+        ttk.Label(row, text='Manual bankroll').pack(side='left')
         self.bal_min_entry = ttk.Entry(row, width=7)
         self.bal_min_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Balance maximum').pack(side='left')
+        ttk.Label(row, text='Balance minimum').pack(side='left')
         self.bal_max_entry = ttk.Entry(row, width=7)
         self.bal_max_entry.pack(side='left', padx=5)
 
@@ -221,7 +218,7 @@ class LoopApp:
         self.extension_a_bool = tk.BooleanVar(value=False)
         self.extension_a_checkbox = ttk.Checkbutton(
             row,
-            text="Use min balance as bankroll",
+            text="Use manual bankroll",
             variable=self.extension_a_bool,
             command=None
         )
@@ -231,7 +228,7 @@ class LoopApp:
         self.extension_b_bool = tk.BooleanVar(value=False)
         self.extension_b_checkbox = ttk.Checkbutton(
             row,
-            text="Raise minimum to 30 cents within last 2 minutes",
+            text="Raise minimum to 50 cents within last 5 minutes",
             variable=self.extension_b_bool,
             command=None
         )
@@ -241,11 +238,31 @@ class LoopApp:
         self.extension_c_bool = tk.BooleanVar(value=False)
         self.extension_c_checkbox = ttk.Checkbutton(
             row,
-            text="Use weird fees",
+            text="For good measure",
             variable=self.extension_c_bool,
             command=None
         )
         self.extension_c_checkbox.pack(side='left')
+
+        #row = ttk.Frame(right); row.pack(fill='x')
+        #self.extension_d_bool = tk.BooleanVar(value=False)
+        #self.extension_d_checkbox = ttk.Checkbutton(
+        #    row,
+        #    text="Click to die",
+        #    variable=self.extension_d_bool,
+        #    command=None
+        #)
+        #self.extension_d_checkbox.pack(side='left')
+
+        #row = ttk.Frame(right); row.pack(fill='x')
+        #self.extension_e_bool = tk.BooleanVar(value=False)
+        #self.extension_e_checkbox = ttk.Checkbutton(
+        #    row,
+        #    text="Click to cru",
+        #    variable=self.extension_e_bool,
+        #    command=None
+        #)
+        #self.extension_e_checkbox.pack(side='left')
 
     def build_layout(self):
         self.main_frame = ttk.Frame(self.root)
@@ -501,28 +518,57 @@ class LoopApp:
             self.private_key_path_entry.insert(0, path)
 
     def execute_machines(self):
-        if self.machines_running == True:
-            if self.enable_m_a.get() == True: self.machine_a.toggle_execution_loop()
-            if self.enable_m_b.get() == True: self.machine_b.toggle_execution_loop()
-            if self.enable_m_c.get() == True: self.machine_c.toggle_execution_loop()
-            if self.enable_m_d.get() == True: self.machine_d.toggle_execution_loop()
+        if self.machines_running:
+            if self._next_machine_start is not None:
+                self.root.after_cancel(self._next_machine_start)
+                self._next_machine_start = None
+
+            for machine in self._started_machines:
+                machine.toggle_execution_loop()
+            self._started_machines.clear()
+
             self.machines_running = False
             self.execute_loop_button.config(text="Execute")
             self.reenable_all_ui_buttons()
-        else:
-            self.save_settings()
-            params = self.load_settings()
-            if self.enable_m_a.get() == True: self.machine_a.update_settings(params)
-            if self.enable_m_b.get() == True: self.machine_b.update_settings(params)
-            if self.enable_m_c.get() == True: self.machine_c.update_settings(params)
-            if self.enable_m_d.get() == True: self.machine_d.update_settings(params)
-            if self.enable_m_a.get() == True: self.machine_a.toggle_execution_loop()
-            if self.enable_m_b.get() == True: self.machine_b.toggle_execution_loop()
-            if self.enable_m_c.get() == True: self.machine_c.toggle_execution_loop()
-            if self.enable_m_d.get() == True: self.machine_d.toggle_execution_loop()
-            self.machines_running = True
-            self.execute_loop_button.config(text="Halt")
-            self.disable_all_ui_buttons()
+            return
+
+        enabled_machines = [
+            machine
+            for enabled, machine in (
+                (self.enable_m_a, self.machine_a),
+                (self.enable_m_b, self.machine_b),
+                (self.enable_m_c, self.machine_c),
+                (self.enable_m_d, self.machine_d),
+            )
+            if enabled.get()
+        ]
+        if not enabled_machines:
+            return
+
+        self.save_settings()
+        params = self.load_settings()
+        for machine in enabled_machines:
+            machine.update_settings(params)
+
+        stagger_ms = 1000
+        self._next_machine_start = None
+        self._started_machines = []
+        self.machines_running = True
+        self.execute_loop_button.config(text="Halt")
+        self.disable_all_ui_buttons()
+
+        def start_next(index):
+            self._next_machine_start = None
+            machine = enabled_machines[index]
+            machine.toggle_execution_loop()
+            self._started_machines.append(machine)
+
+            if index + 1 < len(enabled_machines):
+                self._next_machine_start = self.root.after(
+                    stagger_ms, start_next, index + 1
+                )
+
+        start_next(0)
 
     def reenable_all_ui_buttons(self):
         self.sec_entry.configure(state='normal')
@@ -535,6 +581,8 @@ class LoopApp:
         self.extension_a_checkbox.state(["!disabled"])
         self.extension_b_checkbox.state(["!disabled"])
         self.extension_c_checkbox.state(["!disabled"])
+        #self.extension_d_checkbox.state(["!disabled"])
+        #self.extension_e_checkbox.state(["!disabled"])
         self.tp_entry.configure(state='normal')
         self.sl_entry.configure(state='normal')
         self.enable_m_a_checkbox.state(["!disabled"])
@@ -555,6 +603,8 @@ class LoopApp:
         self.extension_a_checkbox.state(["disabled"])
         self.extension_b_checkbox.state(["disabled"])
         self.extension_c_checkbox.state(["disabled"])
+        #self.extension_d_checkbox.state(["disabled"])
+        #self.extension_e_checkbox.state(["disabled"])
         self.tp_entry.configure(state='disabled')
         self.sl_entry.configure(state='disabled')
         self.enable_m_a_checkbox.state(["disabled"])
@@ -562,3 +612,4 @@ class LoopApp:
         self.enable_m_c_checkbox.state(["disabled"])
         self.enable_m_d_checkbox.state(["disabled"])
         self.time_in_force_combo.configure(state='disabled')
+        

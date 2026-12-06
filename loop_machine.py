@@ -129,7 +129,7 @@ class LoopMachine:
 
         def worker():
             try:
-                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, api=api, minimum_balance=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time,edge_minimum=edge_minimum, take_profit_percentage=tp,stop_loss_percentage=sl,time_in_force=time_in_force)
+                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, api=api, constant_bankroll=bal_min, maximum_balance=bal_max, starting_intent=starting_intent, estimation_method=estimation_method, market_wait_time=market_wait_time,edge_minimum=edge_minimum, take_profit_percentage=tp,stop_loss_percentage=sl,time_in_force=time_in_force)
             except Exception as exc:
                 self.send_error('Error: ', exc)          
             finally:
@@ -176,8 +176,8 @@ class LoopMachine:
         except (InvalidOperation, ValueError):
                 raise ValueError('bal_min and bal_max invalid.')
 
-        if not all(v.is_finite() for v in (bal_min, bal_max)) or not bal_min < balance or not bal_max > balance:
-            raise ValueError('bal_min and bal_max invalid.')
+        #if not all(v.is_finite() for v in (bal_min, bal_max)) or not bal_min < balance or not bal_max > balance:
+        #    raise ValueError('bal_min and bal_max invalid.')
 
         estimation_method = self.estimation_method
         starting_intent = INTEND_BUY
@@ -189,14 +189,14 @@ class LoopMachine:
         return ticker, multiplier, api, bal_min, bal_max, estimation_method, starting_intent, market_wait_time, edge_minimum, interval, tp, sl, time_in_force
 
     def execution_loop(self, interval, series_ticker, 
-                       multiplier, api, minimum_balance, maximum_balance, starting_intent,
+                       multiplier, api, constant_bankroll, maximum_balance, starting_intent,
                        estimation_method, market_wait_time,edge_minimum,take_profit_percentage, stop_loss_percentage,time_in_force):
         intent = starting_intent
 
-        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER, ${minimum_balance:.2f} minimum, and ${maximum_balance:.2f} max.")
+        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER.")
 
         while not self.loop_thread.wait(interval):
-            if Decimal(self.parent_app.balance) <= minimum_balance or (Decimal(self.parent_app.balance) >= maximum_balance):
+            if Decimal(self.parent_app.balance) <= maximum_balance:
                 raise Exception("Minimum balance exceeded.")
 
             self.write_to_machine(f'Intent: {intent}')
@@ -210,13 +210,14 @@ class LoopMachine:
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method,series_ticker,INTEND_BUY)
                     up_price, down_price = self.get_contract_price_in_cents(market_data)
                     if self.extension_a == True:
-                        balance = minimum_balance
+                        balance = constant_bankroll
                     else:
                         balance = self.parent_app.balance
                     up_wager, down_wager = self.get_wagers_in_dollars(up_price,down_price,up_estimate,down_estimate,balance,multiplier)
                     wager, limit, side, estimate = self.select_preferred_side(up_wager,down_wager,up_price,down_price, up_estimate, down_estimate)
-                    count, limit = self.get_contract_count(wager, limit, minutes_remaining)
+                    count, limit = self.get_contract_count(wager, limit)
                     self.check_edge(count,limit,estimate,edge_minimum)
+                    self.under_x_minute_check(estimate,minutes_remaining,limit)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, time_in_force)
                     self.review_attempt(fill_count, side, limit, market_ticker, time_in_force, count)
@@ -239,13 +240,15 @@ class LoopMachine:
                         intent = INTEND_BUY
                         self.write_to_machine(f'{str(market_ticker)} != {str(current_ticker)}. Restarting on {intent}.')
                         self.force_sell_button.configure(state='disabled')
+                        self.clear_program_order_display()
                         continue
                     self.verify_market_positions(api, market_ticker,INTEND_SELL)
                     bid, count = self.get_current_bid_and_count(api, market_ticker, side)
                     self.force_sell_button.configure(state='normal')
                     up_estimate, down_estimate = self.get_win_estimates(estimation_method, series_ticker,INTEND_BUY)
                     estimate = up_estimate if side == SIDE_UP else down_estimate
-                    self.review_bid(take_profit_percentage, stop_loss_percentage, bid, estimate)
+                    self.get_all_win_estimates(side,series_ticker)
+                    self.review_bid(take_profit_percentage, stop_loss_percentage, bid)
                     fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True, IMMEDIATE_OR_CANCEL)
                     self.review_sell(fill_count, count)
                     self.write_to_machine(f'restarting on {intent}.')
@@ -256,6 +259,7 @@ class LoopMachine:
                     intent = INTEND_BUY
                     self.write_to_machine(f'Restarting on {intent}.')
                     self.force_sell_button.configure(state='disabled')
+                    self.clear_program_order_display()
                     continue
                 except Exception as exc:
                     self.write_to_machine(f'{exc} Restarting.')
@@ -310,7 +314,28 @@ class LoopMachine:
                     return
                 else:
                     raise MonitorStateError("Invalid.")
+                
+    def get_all_win_estimates(self, side, series_ticker):
+        estimator = WinEstimator(self.parent_app.api, series_ticker)
+        log_up_win_estimate = estimator.prob_above_lognormal()
+        estimator = WinEstimator(self.parent_app.api, series_ticker)
+        emp_up_win_estimate = estimator.prob_above_empirical()
 
+        if str(side) == str(SIDE_UP):
+            self.win_estimate.config(text=f'{log_up_win_estimate * 100:.2f}%; {emp_up_win_estimate * 100:.2f}%')
+            if (log_up_win_estimate >= 0.5) and (emp_up_win_estimate >= 0.5):
+                self.win_estimate.config(foreground="green")
+            else:
+                self.win_estimate.config(foreground="red")
+        else:
+            down_a =1-log_up_win_estimate
+            down_b =1-emp_up_win_estimate
+            self.win_estimate.config(text=f'{down_a * 100:.2f}%; {down_b * 100:.2f}%')
+            if (down_a >= 0.5) and (down_b >= 0.5):
+                self.win_estimate.config(foreground="green")
+            else:
+                self.win_estimate.config(foreground="red")
+    
     def get_win_estimates(self, estimation_method, series_ticker,intent):
         if (estimation_method == LOGONORMAL):
             estimator = WinEstimator(self.parent_app.api, series_ticker)
@@ -362,6 +387,7 @@ class LoopMachine:
 
         edge = fair_price - (price + fees)
         edge = Decimal(edge)
+        
 
         if not (edge >= edge_minimum):
             raise Exception(f"Edge {edge:.4f} < edge_minimum {edge_minimum:.4f}")
@@ -386,7 +412,7 @@ class LoopMachine:
         else:
             raise Exception('No edge.')
 
-    def get_contract_count(self, selected_wager, selected_price, minutes_remaining):
+    def get_contract_count(self, selected_wager, selected_price):
         wager = Decimal(selected_wager)
         limit = Decimal(selected_price)
         
@@ -400,22 +426,22 @@ class LoopMachine:
         limit = quantized_limit / 100
         count = Decimal(wager / limit)
 
-        if count <= 0.1:
-            raise ValueError("Contract count < 0.1.")
-
-        if minutes_remaining <= 2 and self.extension_b == True:
-            min = Decimal(0.30)
-        else:
-            min = Decimal(0.08)
-        if (limit < min):
-            raise ValueError(f'Limit < ${min:.2f}.')
-        elif (limit > 0.96):
-            raise ValueError(f'Limit > $0.96.')
+        if count <= 0.01:
+            raise ValueError("Contract count < 0.01.")
 
         self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
 
         return count, limit
 
+    def under_x_minute_check(self, selected_estimate, minutes_remaining, selected_limit):
+
+        if self.extension_b == False:
+            return
+        if minutes_remaining <= 5:
+            min = Decimal(0.40)
+            if (Decimal(selected_limit) < min):
+                raise ValueError(f'Limit < ${min:.2f} under 5 minutes.')
+    
     def verify_index_balance(self, api, market_ticker, estimated_total):
         self.write_to_machine("Checking for sufficient funds in index...")
         index = api.market(market_ticker)["exchange_index"] 
@@ -451,17 +477,20 @@ class LoopMachine:
         side = selected_side
         limit = selected_limit
 
-        if self.last_order_market_ticker == market_ticker:
+        if self.last_order_market_ticker == market_ticker and time_in_force == GOOD_TILL_CANCELED:
             raise Exception("GOOD TILL CANCELLED order already made. Waiting.")
         
         if intent == INTEND_SELL:
             side = "down" if selected_side == "up" else "down"
             limit = Decimal("1") - limit
+            if self.last_order_market_ticker != market_ticker:
+                raise Exception("Invalid order.")
 
         order_result = api.make_order(market_ticker, side, count, limit, client_order_id, time_in_force, reduce)
 
         fill_count = Decimal(str(order_result['fill_count']))
-        self.write_to_machine(f'Fill count: {fill_count}')
+        if str(time_in_force) != str(GOOD_TILL_CANCELED) and fill_count > 0:
+            self.write_to_machine(f'Fill count: {fill_count}')
         return fill_count
 
     def review_attempt(self, fill_count, selected_side, selected_limit, market_ticker, time_in_force, count):
@@ -474,7 +503,7 @@ class LoopMachine:
                 raise Exception('Failed to buy.')
 
             self.save_program_order_history(selected_side, selected_limit, fill_count, market_ticker)
-            raise MonitorStateError()
+            raise MonitorStateError('Order successful.')
 
     def get_current_bid_and_count(self, api, market_ticker, side_to_sell):
         count = Decimal(str(self.last_order_count))
@@ -490,7 +519,7 @@ class LoopMachine:
     
         return bid, sellable_qty
 
-    def review_bid(self, tp, sl, bid, estimate):
+    def review_bid(self, tp, sl, bid):
         original_price = Decimal(str(self.last_order_price))
         target = original_price * (1 + tp)
         stop = original_price * (1 - sl)
@@ -502,7 +531,6 @@ class LoopMachine:
         else:
             self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
             self.last_order_price_change.config(foreground="green")
-        self.win_estimate.config(text=f'Estimated win chance: {estimate * 100:.2f}%')
 
         if stop < bid < target:
             raise Exception(f'Holding.')
@@ -539,7 +567,16 @@ class LoopMachine:
             return self.last_order_side, self.last_order_market_ticker
         except (OSError, ValueError) as exc:
             return None,None
-    
+
+    def clear_program_order_display(self):
+        self.last_order_side_label.config(text=f"Side: -")
+        self.last_order_price_label.config(text=f"Contract price: - Current: ( - )")
+        self.last_order_count_label.config(text=f"Count: -")
+        self.last_order_market_label.config(text=f"Ticker: -")
+        self.win_estimate.config(text="")
+        self.last_order_price_change.config(text="")
+
+
     def build_last_order_view_ui(self):
         frame = ttk.LabelFrame(self.panel, text=f'{self.series_ticker}', padding=10)
         frame.pack(fill='x', pady=5)
@@ -552,7 +589,9 @@ class LoopMachine:
         self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
         self.last_order_price_change.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.win_estimate = ttk.Label(row, text='Estimated win chance: -')
+        self.win_estimate_label = ttk.Label(row, text='Estimated win chance: ')
+        self.win_estimate_label.pack(side='left')
+        self.win_estimate = ttk.Label(row, text='-')
         self.win_estimate.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.last_order_count_label = ttk.Label(row, text='Count: -')
@@ -576,7 +615,7 @@ class LoopMachine:
             bid, count = self.get_current_bid_and_count(api, market_ticker, side)
             confirmed = messagebox.askyesno(
                 "Confirm sell",
-                f"{self.last_order_ticker}\nSell {count} {side.upper()} at up to ${bid} each.\n"
+                f"{self.last_order_market_ticker}\nSell {count} {side.upper()} at up to ${bid} each.\n"
                 "All contracts must be sold, if not then will return.",
             )
             if not confirmed:
@@ -593,7 +632,7 @@ class LoopMachine:
             return
 
     def build_machine_text_box_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Process text', padding=10)
+        frame = ttk.LabelFrame(self.panel, text='Machine', padding=10)
         frame.pack(fill='x', pady=7)
         row = ttk.Frame(frame); row.pack(fill='x')
         self.app_text = tk.Text(row, height=70)
