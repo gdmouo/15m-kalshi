@@ -238,7 +238,7 @@ class LoopApp:
         self.extension_c_bool = tk.BooleanVar(value=False)
         self.extension_c_checkbox = ttk.Checkbutton(
             row,
-            text="For good measure",
+            text="Use total fees per contract when checking edge",
             variable=self.extension_c_bool,
             command=None
         )
