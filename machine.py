@@ -32,6 +32,10 @@ from wager_calculator import (
     KellyCalculator
 )
 
+from crappenis import (
+    CrapVagina
+)
+
 class Machine:
     def __init__(self, root, panel, parent_app, params, order_history_path, series_ticker):
         self.loop_thread = threading.Event()
@@ -102,15 +106,15 @@ class Machine:
         self.ticker_label.pack(side='left')
 
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='UP bid: ').pack(side='left')
-        self.yes_bid_label = ttk.Label(row, text='')
-        self.yes_bid_label.pack(side='left')
+        #ttk.Label(row, text='UP bid: ').pack(side='left')
+        #self.yes_bid_label = ttk.Label(row, text='')
+        #self.yes_bid_label.pack(side='left')
         ttk.Label(row, text='UP ask: ').pack(side='left')
         self.yes_ask_label = ttk.Label(row, text='')
         self.yes_ask_label.pack(side='left')
-        ttk.Label(row, text='DOWN bid: ').pack(side='left')
-        self.no_bid_label = ttk.Label(row, text='')
-        self.no_bid_label.pack(side='left')
+        #ttk.Label(row, text='DOWN bid: ').pack(side='left')
+        #self.no_bid_label = ttk.Label(row, text='')
+        #self.no_bid_label.pack(side='left')
         ttk.Label(row, text='DOWN ask: ').pack(side='left')
         self.no_ask_label = ttk.Label(row, text='')
         self.no_ask_label.pack(side='left')
@@ -132,24 +136,28 @@ class Machine:
 
         yes_bid = data["yes_bid_dollars"]
         if yes_bid:
-            self.yes_bid_label.config(text=f'{yes_bid}')
+            #self.yes_bid_label.config(text=f'{Decimal(yes_bid):.2f}')
             yes_bid = Decimal(yes_bid)
             no_ask = 1 - yes_bid 
-            self.no_ask_label.config(text=f'{no_ask}')
+            self.no_ask_label.config(text=f'${Decimal(no_ask):.2f}')
 
         yes_ask = data["yes_ask_dollars"]
         if yes_ask:
-            self.yes_ask_label.config(text=f'{yes_ask}')
             yes_ask = Decimal(yes_ask)
+            self.yes_ask_label.config(text=f'${Decimal(yes_ask):.2f}')
+            
             no_bid = 1 - yes_ask
-            self.no_bid_label.config(text=f'{no_bid}')
+            #self.no_bid_label.config(text=f'{Decimal(no_bid):.2f}')
 
-        #if past_ticker != market_ticker:
-        #    strike = self.parent_app.api.market(market_ticker).get("floor_strike")
-        #    if strike is not None:
-        #        self.strike.config(text=f'Strike: {strike}')
-        #        self.current_strike = Decimal(str(strike))
-
+        if no_ask and yes_ask:
+            diff = yes_ask - no_ask
+            if (diff >= 0):
+                self.yes_ask_label.config(foreground="green")
+                self.no_ask_label.config(foreground="red")
+            else:
+                self.yes_ask_label.config(foreground="red")
+                self.no_ask_label.config(foreground="green")
+                
         avg_60s = data2["avg_60s_data"]['value']
 
         if avg_60s:
@@ -212,7 +220,7 @@ class Machine:
 
         def worker():
             try:
-                self.refresh_strike_loop(5)
+                self.refresh_strike_loop(0.1)
             except Exception as exc:
                 messagebox.showinfo('Error:', str(exc))        
             finally:
@@ -586,7 +594,6 @@ class Machine:
                     raise MonitorStateError("Invalid.")
                 
     def get_win_estimates(self, estimation_method, series_ticker,minutes_to_close):
-        estimator = WinEstimator(series_ticker)
 
         if self.current_strike is not None:
             strike = self.current_strike
@@ -597,23 +604,47 @@ class Machine:
         current_price = Decimal(str(data['price']))
 
         if (estimation_method == LOGONORMAL):
+            estimator = WinEstimator(series_ticker)
             up_log = estimator.prob_above_lognormal(minutes_to_close,strike,current_price)
             up_win_estimate = up_log
         elif (estimation_method == EMPIRICAL):
+            estimator = WinEstimator(series_ticker)
             up_emp =  estimator.prob_above_empirical(minutes_to_close,strike,current_price)
             up_win_estimate = up_emp
         elif (estimation_method == ABLITERATION_T):
+            estimator = WinEstimator(series_ticker)
             up_t = estimator.prob_above_t_mc(strike,current_price,minutes_to_close)
             up_win_estimate = up_t
         elif (estimation_method == MIX):
+            estimator = WinEstimator(series_ticker)
             up_log = estimator.prob_above_lognormal(minutes_to_close,strike,current_price)
             up_emp =  estimator.prob_above_empirical(minutes_to_close,strike,current_price)
             up_t = estimator.prob_above_t_mc(strike,current_price,minutes_to_close)
             up_mix = 0.33 * (up_log) + 0.33 * (up_emp) + 0.33 * (up_t) 
             up_win_estimate = up_mix
+        else:
+            estimator = CrapVagina(series_ticker)
+            up_win_estimate = estimator.prob_above_settlement(
+                strike=self.current_strike,
+                close_time=self.current_close_time.timestamp(),
+                benchmark=self.kalshi_socket.crypto_benchmarks[series_ticker],
+            )
 
         down_win_estimate = 1 - up_win_estimate
-        self.up_estimated_chance.config(text=f'UP est: {up_win_estimate*100:.2f}%; DOWN est: {down_win_estimate*100:.2f}%')
+
+        
+
+        self.up_estimated_chance.config(text=f'{up_win_estimate*100:.2f}%')
+        self.down_estimated_chance.config(text=f'{down_win_estimate*100:.2f}%')
+
+        diff = up_win_estimate - down_win_estimate
+
+        if (diff > 0):
+            self.up_estimated_chance.config(foreground="green")
+            self.down_estimated_chance.config(foreground="red")
+        else:
+            self.up_estimated_chance.config(foreground="red")
+            self.down_estimated_chance.config(foreground="green")
         return up_win_estimate, down_win_estimate
 
     def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier,minutes_remaining):
@@ -916,8 +947,12 @@ class Machine:
         frame.pack(fill='x', pady=5)
 
         row = ttk.Frame(frame); row.pack(fill='x')
-        self.up_estimated_chance = ttk.Label(row, text='UP est: DOWN est:')
+        ttk.Label(row, text='UP est:').pack(side='left')
+        self.up_estimated_chance = ttk.Label(row, text='')
         self.up_estimated_chance.pack(side='left')
+        ttk.Label(row, text='DOWN est:').pack(side='left')
+        self.down_estimated_chance = ttk.Label(row, text='')
+        self.down_estimated_chance.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.strike = ttk.Label(row, text='Strike: ')
         self.strike.pack(side='left')

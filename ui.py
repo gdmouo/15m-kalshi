@@ -1,7 +1,7 @@
 import tkinter as tk
 from tkinter import ttk, filedialog
 
-from config import(LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
+from config import(LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, WHATEVERTHISIS, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
                    PRODUCTION, IMMEDIATE_OR_CANCEL, FILL_OR_KILL, GOOD_TILL_CANCELED, ExecutionLoopParams)
 
 class UI:
@@ -168,7 +168,7 @@ class UI:
         row,
         textvariable=self.estimation_method,
         values=[
-            LOGONORMAL,EMPIRICAL,ABLITERATION_T,MIX
+            LOGONORMAL,EMPIRICAL,ABLITERATION_T,MIX,WHATEVERTHISIS
         ],
         state="readonly",
         width=18

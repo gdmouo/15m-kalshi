@@ -10,7 +10,7 @@ from kalshi_websocket import (KalshiWebSocket)
 from machine import (Machine)
 from coinbase_websocket import(CoinbaseWebSocket)
 
-from config import(SERIES_TICKERS, SETTINGS_FILE, LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
+from config import(SERIES_TICKERS, SETTINGS_FILE, LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, WHATEVERTHISIS, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
                    PRODUCTION, IMMEDIATE_OR_CANCEL, FILL_OR_KILL, GOOD_TILL_CANCELED, ExecutionLoopParams, MACHINE_A_ORDER_HISTORY_FILE, 
                    MACHINE_B_ORDER_HISTORY_FILE, MACHINE_C_ORDER_HISTORY_FILE, MACHINE_D_ORDER_HISTORY_FILE)
 
@@ -190,7 +190,7 @@ class App:
             )
 
             estimation_method = settings.get("estimation_method","")
-            if estimation_method in (LOGONORMAL,EMPIRICAL,ABLITERATION_T,MIX):
+            if estimation_method in (LOGONORMAL,EMPIRICAL,ABLITERATION_T,MIX,WHATEVERTHISIS):
                 ui.estimation_method.set(estimation_method)
 
             kelly_fraction = settings.get("kelly_fraction","")
