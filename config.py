@@ -1,4 +1,3 @@
-
 from pathlib import Path
 import sys
 import datetime as dt
@@ -18,6 +17,10 @@ class ExecutionLoopParams:
     extension_a: bool
     extension_b: bool
     extension_c: bool
+    extension_d: bool
+    extension_e: bool
+    extension_f: bool
+    extension_g: bool
     time_in_force: str
     
 DEMO_URL = 'https://external-api.demo.kalshi.co/trade-api/v2'
@@ -65,12 +68,17 @@ PRODUCTION = "Production"
 
 LOGONORMAL = "Logonormal"
 EMPIRICAL = "Empirical"
-LOG_EMP = "Log BUY Emp SELL"
+ABLITERATION_T = "ABLITERATION_T"
+MIX = "MIX"
+CHAT_GPT_T = "CHATGPT_T"
+#LOG_EMP = "Log BUY Emp SELL"
 
 BTC_S_TICKER = "KXBTC15M"
 ETH_S_TICKER = "KXETH15M"
 SOL_S_TICKER = "KXSOL15M"
 XRP_S_TICKER = "KXXRP15M"
+
+SERIES_TICKERS = [BTC_S_TICKER, ETH_S_TICKER, SOL_S_TICKER, XRP_S_TICKER]
 
 INTEND_BUY = "buy"
 INTEND_SELL = "sell"

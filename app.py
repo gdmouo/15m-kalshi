@@ -1,61 +1,35 @@
 import threading
-import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
-import json
 import datetime as dt
+import tkinter as tk
+import json
+from tkinter import messagebox
 
-from config import (
-    MACHINE_A_ORDER_HISTORY_FILE,
-    MACHINE_B_ORDER_HISTORY_FILE,
-    MACHINE_C_ORDER_HISTORY_FILE,
-    MACHINE_D_ORDER_HISTORY_FILE,
-    SETTINGS_FILE,
-    BTC_S_TICKER,
-    ETH_S_TICKER,
-    SOL_S_TICKER,
-    XRP_S_TICKER,
-    FULL_KELLY,
-    HALF_KELLY,
-    QUARTER_KELLY,
-    LOGONORMAL,
-    EMPIRICAL,
-    LOG_EMP,
-    DEMO,
-    PRODUCTION,
-    IMMEDIATE_OR_CANCEL,
-    GOOD_TILL_CANCELED,
-    FILL_OR_KILL,
-    ExecutionLoopParams
-)
-from loop_machine import (
-    LoopMachine
-)
-from kalshi_api import (
-    API
-)
+from ui import (UI)
+from kalshi_api import (KalshiAPI)
+from kalshi_websocket import (KalshiWebSocket)
+from machine import (Machine)
+from coinbase_websocket import(CoinbaseWebSocket)
 
-class LoopApp:
+from config import(SERIES_TICKERS, SETTINGS_FILE, LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
+                   PRODUCTION, IMMEDIATE_OR_CANCEL, FILL_OR_KILL, GOOD_TILL_CANCELED, ExecutionLoopParams, MACHINE_A_ORDER_HISTORY_FILE, 
+                   MACHINE_B_ORDER_HISTORY_FILE, MACHINE_C_ORDER_HISTORY_FILE, MACHINE_D_ORDER_HISTORY_FILE)
+
+REFRESH_BALANCE_INTERVAL = 5
+
+class App:
     def __init__(self, root):
         self.root = root
-        self.root.title('Crypto 15M Market Kalshi Bot')
-        self.root.state('zoomed')
-        self.root.minsize(680, 450)    
+        self.ui = UI(root, self)
         self.api = None
         self.balance = 0
-
         self.refresh_thread = threading.Event()
         self.refresh_running = False
         self.portfolio = None
-
-        self.build_ui()
-        params = self.load_settings()
-
-        self.machine_a = LoopMachine(root, self.panel2, self, params, MACHINE_A_ORDER_HISTORY_FILE, BTC_S_TICKER)
-        self.machine_b = LoopMachine(root, self.panel3, self, params, MACHINE_B_ORDER_HISTORY_FILE, ETH_S_TICKER)
-        self.machine_c = LoopMachine(root, self.panel4, self, params, MACHINE_C_ORDER_HISTORY_FILE, SOL_S_TICKER)
-        self.machine_d = LoopMachine(root, self.panel5, self, params, MACHINE_D_ORDER_HISTORY_FILE, XRP_S_TICKER)
-
         self.machines_running = False
+        self.kalshi_web_socket = None
+        self.coinbase_web_socket = None
+        self.machines = {}
+        self.init_machines()
 
     def run_worker(self, job, success, error=None):
         def worker():
@@ -63,248 +37,66 @@ class LoopApp:
                 result = job()
             except Exception as exc:
                 self.root.after(0, lambda e=str(exc):
-                                (error(e) if error else self.send_error(e)))
+                                (error(e) if error else messagebox.showinfo('Error:', e)))
             else:
                 self.root.after(0, lambda result=result: success(result))
         threading.Thread(target=worker, daemon=True).start()
 
-    def build_ui(self):
-        self.build_layout()
-        self.build_auth()
-        self.build_settings_ui()
+    def init_machines(self):
+        params = self.load_settings()
+        ui = self.ui
+        self.machines.update({"KXBTC15M": Machine(self.root, ui.machine_panels[0], self, params, MACHINE_A_ORDER_HISTORY_FILE, "KXBTC15M")})
+        self.machines.update({"KXETH15M": Machine(self.root, ui.machine_panels[1], self, params, MACHINE_B_ORDER_HISTORY_FILE, "KXETH15M")})
+        self.machines.update({"KXSOL15M": Machine(self.root, ui.machine_panels[2], self, params, MACHINE_C_ORDER_HISTORY_FILE, "KXSOL15M")})
+        self.machines.update({"KXXRP15M": Machine(self.root, ui.machine_panels[3], self, params, MACHINE_D_ORDER_HISTORY_FILE, "KXXRP15M")})
 
-    def build_settings_ui(self):
-        frame = ttk.Frame(self.panel1)
-        frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=6)
+    def connect_to_api(self):
+        ui = self.ui
+        api_key = ui.api_key_entry.get().strip()
+        private_path = ui.private_key_path_entry.get().strip()
+        env = ui.environment.get()
 
-        frame.columnconfigure(0, weight=1, uniform="overview")
-        frame.columnconfigure(1, weight=1, uniform="overview")
-        frame.rowconfigure(0, weight=1)
+        ui.api_connection_label.config(text='Connecting…')
 
-        left = ttk.LabelFrame(frame, text="Machine settings", padding=8)
-        left.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        def job():
+            api = KalshiAPI(api_key, private_path, env)
+            self.refresh_balance(api)
+            return api
+        def success(result):
+            self.api = result
+            ui.api_connection_label.config(text='Connected')
+            ui.connect_button.configure(state='disabled')
+            self.save_settings()
+            if self.refresh_running == False:
+                self.start_refresh_balance()
 
-        right = ttk.LabelFrame(frame, text="Extensions", padding=8)
-        right.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
+            self.kalshi_web_socket = KalshiWebSocket(self.root, SERIES_TICKERS, api_key, private_path, env)
+            self.coinbase_web_socket = CoinbaseWebSocket(self.root, SERIES_TICKERS)
 
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        self.execute_loop_button = ttk.Button(row, text='Execute', command=self.execute_machines)
-        self.execute_loop_button.pack(side='left')
-        ttk.Label(row, text='Run every: ').pack(side='left', padx=12)
-        self.sec_entry = ttk.Entry(
-                row,
-                width=10,
-            )
-        self.sec_entry.pack(side='left', fill='x', expand=False)
-        self.sec_entry.insert(0, '5')
-        ttk.Label(row, text='seconds').pack(side='left', padx=12)
+            for machine in self.machines.values():
+                machine.set_sockets(self.kalshi_web_socket, self.coinbase_web_socket)
 
-        self.enable_m_a = tk.BooleanVar(value=True)
-        self.enable_m_a_checkbox = ttk.Checkbutton(
-            row,
-            text="BTC",
-            variable=self.enable_m_a,
-            command=None
-        )
-        self.enable_m_a_checkbox.pack(side='left')
+        self.run_worker(job, success,
+                        lambda error: (self.ui.api_connection_label.config(text='Not connected'),
+                                        messagebox.showinfo('Error:', str(error))))
 
-        self.enable_m_b = tk.BooleanVar(value=True)
-        self.enable_m_b_checkbox = ttk.Checkbutton(
-            row,
-            text="ETH",
-            variable=self.enable_m_b,
-            command=None
-        )
-        self.enable_m_b_checkbox.pack(side='left')
-
-        self.enable_m_c = tk.BooleanVar(value=True)
-        self.enable_m_c_checkbox = ttk.Checkbutton(
-            row,
-            text="SOL",
-            variable=self.enable_m_c,
-            command=None
-        )
-        self.enable_m_c_checkbox.pack(side='left')
-
-        self.enable_m_d = tk.BooleanVar(value=True)
-        self.enable_m_d_checkbox = ttk.Checkbutton(
-            row,
-            text="XRP",
-            variable=self.enable_m_d,
-            command=None
-        )
-        self.enable_m_d_checkbox.pack(side='left')
-
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Manual bankroll').pack(side='left')
-        self.bal_min_entry = ttk.Entry(row, width=7)
-        self.bal_min_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Balance minimum').pack(side='left')
-        self.bal_max_entry = ttk.Entry(row, width=7)
-        self.bal_max_entry.pack(side='left', padx=5)
-
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Edge min:').pack(side='left')
-        self.edge_min_entry = ttk.Spinbox(row, from_=0, to=1, increment=0.01,width=7)
-        self.edge_min_entry.set(0)
-        #spin.pack(padx=12, pady=12)
-        #ttk.Entry(row, width=7)
-        self.edge_min_entry.pack(side='left', padx=5)
-
-        ttk.Label(row, text='Market wait time').pack(side='left')
-        self.market_wait_time = ttk.Entry(row, width=7)
-        self.market_wait_time.insert(0, '12')
-        self.market_wait_time.pack(side='left', padx=5)
-
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Estimation method: ', width = 17).pack(side='left')
-        
-        self.estimation_method = tk.StringVar(value=LOGONORMAL)
-
-        self.estimation_method_combo = ttk.Combobox(
-        row,
-        textvariable=self.estimation_method,
-        values=[
-            LOGONORMAL,EMPIRICAL,LOG_EMP
-        ],
-        state="readonly",
-        width=18
-        )
-        self.estimation_method_combo.pack(side="left")
-
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Buy time in force: ', width = 15).pack(side='left')
-                
-        self.time_in_force = tk.StringVar(value=IMMEDIATE_OR_CANCEL)
-
-        self.time_in_force_combo = ttk.Combobox(
-        row,
-        textvariable=self.time_in_force,
-        values=[
-            IMMEDIATE_OR_CANCEL,FILL_OR_KILL,GOOD_TILL_CANCELED
-        ],
-        state="readonly",
-        width=18
-        )
-        self.time_in_force_combo.pack(side="left")
-
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text="Kelly Fraction:", width=14).pack(side="left")
-        self.kelly_fraction = tk.StringVar(value=QUARTER_KELLY)
-        self.kelly_fraction_combo = ttk.Combobox(
-        row,
-        textvariable=self.kelly_fraction,
-        values=[
-            FULL_KELLY,
-            HALF_KELLY,
-            QUARTER_KELLY,
-        ],
-        state="readonly",
-        width=18
-        )
-        self.kelly_fraction_combo.pack(side="left")
-
-        row = ttk.Frame(left); row.pack(fill='x')
-        ttk.Label(row, text='Take profit %').pack(side='left')
-        self.tp_entry = ttk.Entry(row, width=7)
-        self.tp_entry.insert(0, '50')
-        self.tp_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Stop loss %').pack(side='left')
-        self.sl_entry = ttk.Entry(row, width=7)
-        self.sl_entry.insert(0, '50')
-        self.sl_entry.pack(side='left', padx=5)
-
-        row = ttk.Frame(right); row.pack(fill='x')
-        self.extension_a_bool = tk.BooleanVar(value=False)
-        self.extension_a_checkbox = ttk.Checkbutton(
-            row,
-            text="Use manual bankroll",
-            variable=self.extension_a_bool,
-            command=None
-        )
-        self.extension_a_checkbox.pack(side='left')
-
-        row = ttk.Frame(right); row.pack(fill='x')
-        self.extension_b_bool = tk.BooleanVar(value=False)
-        self.extension_b_checkbox = ttk.Checkbutton(
-            row,
-            text="Raise minimum to 50 cents within last 5 minutes",
-            variable=self.extension_b_bool,
-            command=None
-        )
-        self.extension_b_checkbox.pack(side='left')
-
-        row = ttk.Frame(right); row.pack(fill='x')
-        self.extension_c_bool = tk.BooleanVar(value=False)
-        self.extension_c_checkbox = ttk.Checkbutton(
-            row,
-            text="Use total fees per contract when checking edge",
-            variable=self.extension_c_bool,
-            command=None
-        )
-        self.extension_c_checkbox.pack(side='left')
-
-        #row = ttk.Frame(right); row.pack(fill='x')
-        #self.extension_d_bool = tk.BooleanVar(value=False)
-        #self.extension_d_checkbox = ttk.Checkbutton(
-        #    row,
-        #    text="Click to die",
-        #    variable=self.extension_d_bool,
-        #    command=None
-        #)
-        #self.extension_d_checkbox.pack(side='left')
-
-        #row = ttk.Frame(right); row.pack(fill='x')
-        #self.extension_e_bool = tk.BooleanVar(value=False)
-        #self.extension_e_checkbox = ttk.Checkbutton(
-        #    row,
-        #    text="Click to cru",
-        #    variable=self.extension_e_bool,
-        #    command=None
-        #)
-        #self.extension_e_checkbox.pack(side='left')
-
-    def build_layout(self):
-        self.main_frame = ttk.Frame(self.root)
-        self.main_frame.pack(fill="both", expand=True, padx=5, pady=5)
-        self.main_frame.columnconfigure(0, weight=1)
-        self.main_frame.rowconfigure(1, weight=1)
-
-        self.panel1 = ttk.Frame(self.main_frame)
-        self.panel1.grid(row=0, column=0, sticky="ew", pady=(0, 5))
-
-        self.markets_frame = ttk.Frame(self.main_frame)
-        self.markets_frame.grid(row=1, column=0, sticky="nsew")
-        self.markets_frame.rowconfigure(0, weight=1)
-
-        self.panel2 = ttk.Frame(self.markets_frame)
-        self.panel3 = ttk.Frame(self.markets_frame)
-        self.panel4 = ttk.Frame(self.markets_frame)
-        self.panel5 = ttk.Frame(self.markets_frame)
-
-        for column, panel in enumerate(
-        (self.panel2, self.panel3, self.panel4, self.panel5)
-        ):
-            self.markets_frame.columnconfigure(column, weight=1, uniform="markets")
-            panel.grid(row=0, column=column, sticky="nsew", padx=2)
-
-        self.panel1.columnconfigure(1, weight=1)
-
-    def start_refresh(self, api):
-        self.refresh_running = True
+    def start_refresh_balance(self):
+        api = self.api
+        self.refresh_balance_running = True
 
         def worker():
             try:
-                self.refresh_loop(api, 5)
+                self.refresh_balance_loop(api, REFRESH_BALANCE_INTERVAL)
             except Exception as exc:
-                self.send_error('Error: ', exc)          
+                messagebox.showinfo('Error:', str(exc))        
             finally:
                 self.refresh_thread.set()
-                self.refresh_running = False
+                self.refresh_balance_running = False
                 self.root.after(0, lambda: None)
+
         threading.Thread(target=worker, daemon=True).start()
 
-    def refresh_loop(self, api, interval):
+    def refresh_balance_loop(self, api, interval):
         while not self.refresh_thread.wait(interval):
             try:
                 self.refresh_balance(api)
@@ -312,94 +104,48 @@ class LoopApp:
                 continue
             continue
 
-    def build_auth(self):
-        frame = ttk.LabelFrame(self.panel1, text="Kalshi API connection", padding=10)
-        frame.grid(row=0, column=0, sticky="nsew", padx=(0, 5), pady=6)
-
-        self.balance_label = ttk.Label(frame, text='Available balance: —', font=('Segoe UI', 14, 'bold'))
-        self.balance_label.pack(anchor='w')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=5)
-        self.last_updated_label = ttk.Label(row, text='Last updated: -')
-        self.last_updated_label.pack(side='left')
-        
-        row = ttk.Frame(frame); row.pack(fill='x', pady=5)
-        
-        ttk.Label(row, text='Environment:', width=14).pack(side='left')
-        self.environment = tk.StringVar(value=PRODUCTION)
-        self.environment_combo_box = ttk.Combobox(row, textvariable=self.environment, values=[PRODUCTION,DEMO],state='readonly', width=15)
-        self.environment_combo_box.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=3)
-        ttk.Label(row, text='API Key ID:', width=14).pack(side='left')
-        self.api_key_entry = ttk.Entry(row,width=30,show='*')
-        self.api_key_entry.pack(side='left', fill='x', expand=False)
-        row = ttk.Frame(frame); row.pack(fill='x', pady=3)
-        ttk.Label(row, text='PEM Path:', width=14).pack(side='left')
-        self.private_key_path_entry = ttk.Entry(row, width=30)
-        self.private_key_path_entry.pack(side='left', fill='x', expand=False)
-        self.browse_button = ttk.Button(row, text="Browse…", command=self.browse_pem)
-        self.browse_button.pack(side="left", padx=(6, 0))
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.connect_button = ttk.Button(row, text='Connect', command=self.connect_to_api)
-        self.connect_button.pack(side='left')
-        self.api_connection_label = ttk.Label(row, text='Not connected', foreground='chocolate1')
-        self.api_connection_label.pack(side='left', padx=12)
-
-    def connect_to_api(self):
-        api_key = self.api_key_entry.get().strip()
-        private_path = self.private_key_path_entry.get().strip()
-        env = self.environment.get()
-
-        self.api_connection_label.config(text='Connecting…')
-        def job():
-            api = API(api_key, private_path, env)
-            self.refresh_balance(api)
-            return api
-        def success(result):
-            self.api = result
-            self.api_connection_label.config(text='Connected')
-            self.connect_button.configure(state='disabled')
-            self.save_settings()
-            if self.refresh_running == False:
-                self.start_refresh(self.api)
-        self.run_worker(job, success,
-                        lambda error: (self.api_connection_label.config(text='Not connected'),
-                                        self.send_error('Error: ', error)))
-
     def refresh_balance(self, api):
         self.portfolio = api.get('/portfolio/balance')
         balance = self.portfolio['balance'] / 100
         if not balance:
             raise ValueError('Balance cannot be retrieved')
-        self.balance_label.config(text=f'Available balance: ${balance:.2f}')
-        self.last_updated_label.config(text=f'Last updated (UTC): {dt.datetime.now(dt.timezone.utc)}')
+        self.ui.balance_label.config(text=f'Available balance: ${balance:.2f}')
+        self.ui.last_updated_label.config(text=f'Last updated (UTC): {dt.datetime.now(dt.timezone.utc)}')
         self.balance = balance
 
     def save_settings(self):
-            settings = {
-                "kalshi_api_key": self.api_key_entry.get().strip(),
-                "pem_path": self.private_key_path_entry.get().strip(),
-                "environment": self.environment.get(),
-                "kelly_fraction": self.kelly_fraction.get(),
-                "min_bal": str(self.bal_min_entry.get().strip()),
-                "max_bal": str(self.bal_max_entry.get().strip()),
-                "tp": str(self.tp_entry.get().strip()),
-                "sl": str(self.sl_entry.get().strip()),
-                "estimation_method": str(self.estimation_method.get()),
-                "market_wait_time": str(self.market_wait_time.get()),
-                "edge_minimum": str(self.edge_min_entry.get()),
-                "machine_interval": str(self.sec_entry.get()),
-                "extension_a": self.extension_a_bool.get(),
-                "extension_b": self.extension_b_bool.get(),
-                "extension_c": self.extension_c_bool.get(),
-                "time_in_force": self.time_in_force.get()
-            }
+        ui = self.ui
+
+        settings = {
+            "kalshi_api_key": ui.api_key_entry.get().strip(),
+            "pem_path": ui.private_key_path_entry.get().strip(),
+            "environment": ui.environment.get(),
+            "kelly_fraction": ui.kelly_fraction.get(),
+            "min_bal": str(ui.bal_min_entry.get().strip()),
+            "max_bal": str(ui.bal_max_entry.get().strip()),
+            "tp": str(ui.tp_entry.get().strip()),
+            "sl": str(ui.sl_entry.get().strip()),
+            "estimation_method": str(ui.estimation_method.get()),
+            "market_wait_time": str(ui.market_wait_time.get()),
+            "edge_minimum": str(ui.edge_min_entry.get()),
+            "machine_interval": str(ui.sec_entry.get()),
+            "extension_a": ui.extension_a_bool.get(),
+            "extension_b": ui.extension_b_bool.get(),
+            "extension_c": ui.extension_c_bool.get(),
+            "extension_d": ui.extension_d_bool.get(),
+            "extension_e": ui.extension_e_bool.get(),
+            "extension_f": ui.extension_f_bool.get(),
+            "extension_g": ui.extension_g_bool.get(),
+            "time_in_force": ui.time_in_force.get(),
+        }
+
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
+            json.dump(settings, file, indent=4)
     
-            with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
-                json.dump(settings, file, indent=4)
-    
-    
+            
     def load_settings(self):
+        ui = self.ui
+
         if not SETTINGS_FILE.exists():
             return
 
@@ -408,84 +154,96 @@ class LoopApp:
                 settings = json.load(file)
 
             market_wait_time=settings.get("market_wait_time","")
-            self.market_wait_time.delete(0, tk.END)
-            self.market_wait_time.insert(
+            ui.market_wait_time.delete(0, tk.END)
+            ui.market_wait_time.insert(
                 0, market_wait_time
             )
 
             min_balance=settings.get("min_bal", "")
-            self.bal_min_entry.delete(0, tk.END)
-            self.bal_min_entry.insert(
+            ui.bal_min_entry.delete(0, tk.END)
+            ui.bal_min_entry.insert(
                 0, min_balance
             )
 
             max_balance=settings.get("max_bal", "")
-            self.bal_max_entry.delete(0, tk.END)
-            self.bal_max_entry.insert(
+            ui.bal_max_entry.delete(0, tk.END)
+            ui.bal_max_entry.insert(
                 0, max_balance
             )
 
             edge_minimum=settings.get("edge_minimum", "")
-            self.edge_min_entry.delete(0, tk.END)
-            self.edge_min_entry.insert(
+            ui.edge_min_entry.delete(0, tk.END)
+            ui.edge_min_entry.insert(
                 0, edge_minimum
             )
 
             tp=settings.get("tp", "")
-            self.tp_entry.delete(0, tk.END)
-            self.tp_entry.insert(
+            ui.tp_entry.delete(0, tk.END)
+            ui.tp_entry.insert(
                 0, tp
             )
 
             sl=settings.get("sl", "")
-            self.sl_entry.delete(0, tk.END)
-            self.sl_entry.insert(
+            ui.sl_entry.delete(0, tk.END)
+            ui.sl_entry.insert(
                 0, sl
             )
 
-            estimation_method = settings.get("estimation_method")
-            if estimation_method in (LOGONORMAL,EMPIRICAL,LOG_EMP):
-                self.estimation_method.set(estimation_method)
+            estimation_method = settings.get("estimation_method","")
+            if estimation_method in (LOGONORMAL,EMPIRICAL,ABLITERATION_T,MIX):
+                ui.estimation_method.set(estimation_method)
 
-            kelly_fraction = settings.get("kelly_fraction")
+            kelly_fraction = settings.get("kelly_fraction","")
             if kelly_fraction in (QUARTER_KELLY,HALF_KELLY,FULL_KELLY):
-                self.kelly_fraction.set(kelly_fraction)
+                ui.kelly_fraction.set(kelly_fraction)
 
-            environment = settings.get("environment")
+            environment = settings.get("environment","")
             if environment in (DEMO,PRODUCTION):
-                self.environment.set(environment)
+                ui.environment.set(environment)
 
-            time_in_force = settings.get("time_in_force")
+            time_in_force = settings.get("time_in_force","")
             if time_in_force in (IMMEDIATE_OR_CANCEL,FILL_OR_KILL,GOOD_TILL_CANCELED):
-                self.time_in_force.set(time_in_force)
+                ui.time_in_force.set(time_in_force)
 
             api_key=settings.get("kalshi_api_key", "")
-            self.api_key_entry.delete(0, tk.END)
-            self.api_key_entry.insert(
+            ui.api_key_entry.delete(0, tk.END)
+            ui.api_key_entry.insert(
                 0, api_key
             )
 
             private_key_path=settings.get("pem_path", "")
-            self.private_key_path_entry.delete(0, tk.END)
-            self.private_key_path_entry.insert(
+            ui.private_key_path_entry.delete(0, tk.END)
+            ui.private_key_path_entry.insert(
                 0, private_key_path
             )
 
             machine_interval=settings.get("machine_interval","")
-            self.sec_entry.delete(0, tk.END)
-            self.sec_entry.insert(
+            ui.sec_entry.delete(0, tk.END)
+            ui.sec_entry.insert(
                 0, machine_interval
             )
 
             extension_a=settings.get("extension_a", False)
-            self.extension_a_bool.set(extension_a)
+            ui.extension_a_bool.set(extension_a)
 
             extension_b=settings.get("extension_b", False)
-            self.extension_b_bool.set(extension_b)
+            ui.extension_b_bool.set(extension_b)
 
             extension_c=settings.get("extension_c", False)
-            self.extension_c_bool.set(extension_c)
+            ui.extension_c_bool.set(extension_c)
 
+            extension_d=settings.get("extension_d", False)
+            ui.extension_d_bool.set(extension_d)
+
+            extension_e=settings.get("extension_e", False)
+            ui.extension_e_bool.set(extension_e)
+
+            extension_f=settings.get("extension_f", False)
+            ui.extension_f_bool.set(extension_f)
+
+            extension_g=settings.get("extension_g", False)
+            ui.extension_g_bool.set(extension_g)
+            
             return ExecutionLoopParams(
                 kelly_fraction=kelly_fraction,
                 minimum_balance=min_balance,
@@ -499,23 +257,14 @@ class LoopApp:
                 extension_a=extension_a,
                 extension_b=extension_b,
                 extension_c=extension_c,
+                extension_d=extension_d,
+                extension_e=extension_e,
+                extension_f=extension_f,
+                extension_g=extension_g,
                 time_in_force=time_in_force
             )    
         except (OSError, ValueError) as exc:
             self.send_error('Error: ',exc)
-
-    def send_error(self, head, text):
-        messagebox.showinfo(head, text)
-        raise ValueError(text)
-
-    def browse_pem(self):
-        path = filedialog.askopenfilename(
-            title="Select Kalshi private key PEM",
-            filetypes=[("PEM files", "*.pem"), ("All files", "*.*")]
-        )
-        if path:
-            self.private_key_path_entry.delete(0, "end")
-            self.private_key_path_entry.insert(0, path)
 
     def execute_machines(self):
         if self.machines_running:
@@ -528,17 +277,17 @@ class LoopApp:
             self._started_machines.clear()
 
             self.machines_running = False
-            self.execute_loop_button.config(text="Execute")
-            self.reenable_all_ui_buttons()
+            self.ui.execute_loop_button.config(text="Execute")
+            self.ui.reenable_all_ui_buttons()
             return
 
         enabled_machines = [
             machine
             for enabled, machine in (
-                (self.enable_m_a, self.machine_a),
-                (self.enable_m_b, self.machine_b),
-                (self.enable_m_c, self.machine_c),
-                (self.enable_m_d, self.machine_d),
+                (self.ui.enable_m_a, self.machines["KXBTC15M"]),
+                (self.ui.enable_m_b, self.machines["KXETH15M"]),
+                (self.ui.enable_m_c, self.machines["KXSOL15M"]),
+                (self.ui.enable_m_d, self.machines["KXXRP15M"]),
             )
             if enabled.get()
         ]
@@ -547,15 +296,16 @@ class LoopApp:
 
         self.save_settings()
         params = self.load_settings()
-        for machine in enabled_machines:
-            machine.update_settings(params)
+        if params is not None:
+            for machine in enabled_machines:
+                machine.update_settings(params)
 
         stagger_ms = 1000
         self._next_machine_start = None
         self._started_machines = []
         self.machines_running = True
-        self.execute_loop_button.config(text="Halt")
-        self.disable_all_ui_buttons()
+        self.ui.execute_loop_button.config(text="Halt")
+        self.ui.disable_all_ui_buttons()
 
         def start_next(index):
             self._next_machine_start = None
@@ -570,46 +320,3 @@ class LoopApp:
 
         start_next(0)
 
-    def reenable_all_ui_buttons(self):
-        self.sec_entry.configure(state='normal')
-        self.kelly_fraction_combo.configure(state='normal')
-        self.bal_max_entry.configure(state='normal')
-        self.bal_min_entry.configure(state='normal')
-        self.estimation_method_combo.configure(state='normal')
-        self.market_wait_time.configure(state='normal')
-        self.edge_min_entry.configure(state='normal')
-        self.extension_a_checkbox.state(["!disabled"])
-        self.extension_b_checkbox.state(["!disabled"])
-        self.extension_c_checkbox.state(["!disabled"])
-        #self.extension_d_checkbox.state(["!disabled"])
-        #self.extension_e_checkbox.state(["!disabled"])
-        self.tp_entry.configure(state='normal')
-        self.sl_entry.configure(state='normal')
-        self.enable_m_a_checkbox.state(["!disabled"])
-        self.enable_m_b_checkbox.state(["!disabled"])
-        self.enable_m_c_checkbox.state(["!disabled"])
-        self.enable_m_d_checkbox.state(["!disabled"])
-        self.time_in_force_combo.configure(state='normal')
-
-    def disable_all_ui_buttons(self):
-        self.sec_entry.configure(state='disabled')
-        self.kelly_fraction_combo.configure(state='disabled')
-        self.bal_max_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.bal_min_entry.configure(state='disabled')
-        self.estimation_method_combo.configure(state='disabled')
-        self.market_wait_time.configure(state='disabled')
-        self.edge_min_entry.configure(state='disabled')
-        self.extension_a_checkbox.state(["disabled"])
-        self.extension_b_checkbox.state(["disabled"])
-        self.extension_c_checkbox.state(["disabled"])
-        #self.extension_d_checkbox.state(["disabled"])
-        #self.extension_e_checkbox.state(["disabled"])
-        self.tp_entry.configure(state='disabled')
-        self.sl_entry.configure(state='disabled')
-        self.enable_m_a_checkbox.state(["disabled"])
-        self.enable_m_b_checkbox.state(["disabled"])
-        self.enable_m_c_checkbox.state(["disabled"])
-        self.enable_m_d_checkbox.state(["disabled"])
-        self.time_in_force_combo.configure(state='disabled')
-        

@@ -10,9 +10,11 @@ class KellyCalculator:
         if balance < 0:
             raise ValueError('Bankroll cannot be negative.')
 
-        effective_cost = (price_cents) / 100
+        effective_cost = float(price_cents)
         if effective_cost >= 1:
             raise ValueError('Cost including estimated fees must be below $1.')
+        if effective_cost <= 0:
+            raise ValueError('Cost must be positive.')
         full_kelly = max(0, (e - effective_cost) / (1 - effective_cost))
         wager = balance * full_kelly * multiplier
         return wager
