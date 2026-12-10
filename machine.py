@@ -445,13 +445,6 @@ class Machine:
                     data = self.kalshi_socket.market_tickers[self.series_ticker]
                     market_ticker = data["market_ticker"]
                     self.verify_market_positions(api,market_ticker,intent)
-
-                    #if market_ticker != last_market:
-                    #    market_data = self.parent_app.api.market(market_ticker)
-                    #    close_time = datetime.fromisoformat(
-                    #        market_data["close_time"].replace("Z", "+00:00")
-                    #    )
-                    #    last_market = market_ticker
                     close_time = self.current_close_time
 
                     current_time = datetime.now(timezone.utc)
@@ -465,6 +458,7 @@ class Machine:
                         balance = float(self.parent_app.balance)
    
                     up_estimate, down_estimate = self.current_up_estimate, self.current_down_estimate
+                    self.write_to_machine(f'UP estimate: {(up_estimate*100):.2f}%; DOWN estimate {(down_estimate*100):.2f}%')
                     #self.get_win_estimates(estimation_method,series_ticker,minutes_remaining)
                     yes_ask = Decimal(str(data["yes_ask_dollars"]))
                     no_ask = 1 - Decimal(str(data["yes_bid_dollars"]))
@@ -619,25 +613,9 @@ class Machine:
             up_win_estimate = up_mix
 
         down_win_estimate = 1 - up_win_estimate
-        #self.write_to_machine(f'UP win estimate: {(up_win_estimate*100):.2f}%; DOWN win estimate: {(down_win_estimate*100):.2f}%')
-        self.up_estimated_chance.config(text=f'UP estimated chance: {up_win_estimate*100:.2f}%; DOWN estimated chance: {down_win_estimate*100:.2f}%')
+        self.up_estimated_chance.config(text=f'UP est: {up_win_estimate*100:.2f}%; DOWN est: {down_win_estimate*100:.2f}%')
         return up_win_estimate, down_win_estimate
 
-    def get_contract_price_in_cents(self, market_data):
-        up_price_cents = market_data.get('yes_ask_dollars')
-        if up_price_cents not in (None, ''):
-            up_price_cents = float(up_price_cents) * 100
-
-        down_price_cents = market_data.get('down_ask_dollars')
-        if down_price_cents not in (None, ''):
-            down_price_cents = float(down_price_cents) * 100
-
-        if any(price is None or not 0 < price < 100 for price in (up_price_cents, down_price_cents)):
-            raise Exception("Waiting for valid quotes.")
-
-        self.write_to_machine(f'UP price: ${(up_price_cents / 100):.2f}; DOWN price ${(down_price_cents / 100):.2f}')
-        return up_price_cents, down_price_cents
- 
     def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier,minutes_remaining):
         kelly_calculator = KellyCalculator()
         if minutes_remaining <= 5 and self.extension_g == True:
@@ -938,7 +916,7 @@ class Machine:
         frame.pack(fill='x', pady=5)
 
         row = ttk.Frame(frame); row.pack(fill='x')
-        self.up_estimated_chance = ttk.Label(row, text='Estimated chances: ')
+        self.up_estimated_chance = ttk.Label(row, text='UP est: DOWN est:')
         self.up_estimated_chance.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         self.strike = ttk.Label(row, text='Strike: ')
