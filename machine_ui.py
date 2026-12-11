@@ -3,11 +3,12 @@ import tkinter as tk
 from uuid import uuid4
 import datetime as dt
 
-class Machine:
-    def __init__(self, root, panel, series_ticker):
+class MachineUI:
+    def __init__(self, root, panel, series_ticker, parent_app):
         self.panel = panel
         self.root = root
         self.series_ticker = series_ticker
+        self.parent_app = parent_app
         self.build_ui()
 
     def build_ui(self):
@@ -93,7 +94,7 @@ class Machine:
         self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
         self.last_order_price_change.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
+        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.parent_app.force_attempt_sell_all)
         self.force_sell_button.pack(side='right')
         self.force_sell_button.configure(state='disabled')
 
@@ -107,6 +108,3 @@ class Machine:
     def write_to_machine(self, text):
         self.app_text.configure(state='normal')
         self.app_text.insert(1.0, f'[{dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")}] {text}\n')
-
-    def force_attempt_sell_all(self):
-        #

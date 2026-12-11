@@ -16,8 +16,6 @@ class BriarRecorder:
         else:
             self.current_market = market_ticker
             self.prediction_entries.append(prediction)
-            print(market_ticker)
-            print(prediction)
 
     def calculate_result(self, estimation_method):
         if not self.parent_app.api:
@@ -33,7 +31,6 @@ class BriarRecorder:
         value = Decimal(value)
         total = sum((Decimal(prediction) - value)**2 for prediction in self.prediction_entries)
         entry = Decimal(total)/Decimal(len(self.prediction_entries))
-        print(entry)
         self.prediction_entries.clear()
         self.save_result(entry, self.current_market, estimation_method)
         return True

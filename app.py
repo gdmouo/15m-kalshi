@@ -4,7 +4,7 @@ import tkinter as tk
 import json
 from tkinter import messagebox
 
-from app_ui import (APP_UI)
+from app_ui import (AppUI)
 from kalshi_api import (KalshiAPI)
 from kalshi_websocket import (KalshiWebSocket)
 from machine import (Machine)
@@ -19,7 +19,7 @@ REFRESH_BALANCE_INTERVAL = 5
 class App:
     def __init__(self, root):
         self.root = root
-        self.ui = APP_UI(root, self)
+        self.ui = AppUI(root, self)
         self.api = None
         self.balance = 0
         self.refresh_thread = threading.Event()

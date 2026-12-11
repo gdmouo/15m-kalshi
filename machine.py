@@ -1,6 +1,5 @@
 import threading
-from tkinter import ttk, messagebox
-import tkinter as tk
+from tkinter import messagebox
 import json
 from decimal import Decimal, InvalidOperation, ROUND_UP
 from uuid import uuid4
@@ -38,6 +37,8 @@ from crappenis import (
     CrapVagina
 )
 
+from machine_ui import (MachineUI)
+
 class Machine:
     def __init__(self, root, panel, parent_app, params, order_history_path, series_ticker):
         self.loop_thread = threading.Event()
@@ -61,8 +62,8 @@ class Machine:
 
         self.last_percent_change = -1
 
-        self.refresh_strike_thread = threading.Event()
-        self.refresh_strike_running = False
+        self.refresh_api_data_thread = threading.Event()
+        self.refresh_api_data_running = False
 
         self.panel = panel
         self.root = root
@@ -71,8 +72,8 @@ class Machine:
         self.series_ticker = series_ticker
         self.win_estimator = WinEstimator(series_ticker)
 
-        self.refresh_market_view_thread = threading.Event()
-        self.refresh_market_view_running = False
+        self.refresh_socket_data_thread = threading.Event()
+        self.refresh_socket_data_running = False
 
         self.briar_recorder = BriarRecorder(self.parent_app)
 
@@ -101,118 +102,24 @@ class Machine:
         self.kalshi_socket = None
         self.coinbase_socket = None
 
+        self.ui = MachineUI(root,panel,series_ticker,self)
+
         if params is not None:
             self.update_settings(params)
-        self.build_ui()
 
-    def build_ui(self):
-        self.build_market_view()
-        self.build_market_metrics()
-        self.build_last_order_view_ui()
-        self.build_machine_text_box_ui()
-
-    def build_market_view(self):
-        frame = ttk.LabelFrame(self.panel, text=f'{self.series_ticker}', padding=10)
-        frame.pack(fill='x', pady=5)
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Market ticker: ').pack(side='left')
-        self.ticker_label = ttk.Label(row, text='')
-        self.ticker_label.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='UP ask: ').pack(side='left')
-        self.yes_ask_label = ttk.Label(row, text='')
-        self.yes_ask_label.pack(side='left')
-        ttk.Label(row, text='DOWN ask: ').pack(side='left')
-        self.no_ask_label = ttk.Label(row, text='')
-        self.no_ask_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Spread: ').pack(side='left')
-        self.spread_label = ttk.Label(row, text='')
-        self.spread_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='OBI: ').pack(side='left')
-        self.obi_label = ttk.Label(row, text='')
-        self.obi_label.pack(side='left')
-
-    def build_market_metrics(self):
-        frame = ttk.LabelFrame(self.panel, text=f'Metrics', padding=10)
-        frame.pack(fill='x', pady=5)
-
-        row = ttk.Frame(frame); row.pack(fill='x')
-        ttk.Label(row, text='UP est:').pack(side='left')
-        self.up_estimated_chance = ttk.Label(row, text='')
-        self.up_estimated_chance.pack(side='left')
-        ttk.Label(row, text='DOWN est:').pack(side='left')
-        self.down_estimated_chance = ttk.Label(row, text='')
-        self.down_estimated_chance.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.strike = ttk.Label(row, text='Strike: ')
-        self.strike.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Last 60s benchmark:').pack(side='left')
-        self.last_60s_benchmark = ttk.Label(row, text='')
-        self.last_60s_benchmark.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Current spot: ').pack(side='left')
-        self.current_value = ttk.Label(row, text='')
-        self.current_value.pack(side='left')
-        self.value_difference = ttk.Label(row, text='')
-        self.value_difference.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Current benchmark:').pack(side='left')
-        self.current_benchmark = ttk.Label(row, text='')
-        self.current_benchmark.pack(side='left')
-
-    def build_machine_text_box_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Machine', padding=10)
-        frame.pack(fill='x', pady=7)
-        row = ttk.Frame(frame); row.pack(fill='x')
-        self.app_text = tk.Text(row, height=70)
-        self.app_text.pack(fill='both', expand=True)
-
-    def build_last_order_view_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Position', padding=10)
-        frame.pack(fill='x', pady=5)
-        row = ttk.Frame(frame); row.pack(fill='x')
-        self.last_order_side_label = ttk.Label(row, text='Side: -')
-        self.last_order_side_label.pack(side='left')
-        self.last_order_count_label = ttk.Label(row, text='Count: -')
-        self.last_order_count_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_price_label = ttk.Label(row, text='Contract price: -')
-        self.last_order_price_label.pack(side='left')
-        self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
-        self.last_order_price_change.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
-        self.force_sell_button.pack(side='right')
-        self.force_sell_button.configure(state='disabled')
-
-    def clear_program_order_display(self):
-        self.last_order_side_label.config(text=f"Side: -")
-        self.last_order_price_label.config(text=f"Contract price: - Current: ( - )")
-        self.last_order_price_change.config(text='')
-        self.last_order_count_label.config(text=f"Count: -")
-        self.force_sell_button.configure(state='disabled')
-
-    def refresh_market_view_loop(self, interval):
-        while not self.refresh_market_view_thread.wait(interval):
+    def refresh_socket_data_loop(self, interval):
+        while not self.refresh_socket_data_thread.wait(interval):
             try:
-                self.refresh_market_view()
+                self.refresh_socket_data()
             except Exception:
                 continue
             continue
 
-    def refresh_market_view(self):
+    def refresh_socket_data(self):
         data = self.kalshi_socket.market_tickers[self.series_ticker]
         data2 = self.kalshi_socket.crypto_benchmarks[self.series_ticker]
         market_ticker = data["market_ticker"]
-        self.ticker_label.config(text=f'{market_ticker}')
+        self.ui.ticker_label.config(text=f'{market_ticker}')
 
         yes_bid = data["yes_bid_dollars"]
         yes_ask = data["yes_ask_dollars"]
@@ -220,119 +127,112 @@ class Machine:
         if yes_bid:
             yes_bid = Decimal(yes_bid)
             no_ask = 1 - yes_bid 
-            self.no_ask_label.config(text=f'${Decimal(no_ask):.2f}')
+            self.ui.no_ask_label.config(text=f'${Decimal(no_ask):.2f}')
 
             lowest_no_ask = 1 - yes_bid
             if yes_ask:
                 spread = lowest_no_ask - (1 - Decimal(yes_ask))
-            self.spread_label.config(text=f'{spread}')
+            self.ui.spread_label.config(text=f'{spread}')
             
         if yes_ask:
             yes_ask = Decimal(yes_ask)
-            self.yes_ask_label.config(text=f'${Decimal(yes_ask):.2f}')
+            self.ui.yes_ask_label.config(text=f'${Decimal(yes_ask):.2f}')
             
             no_bid = 1 - yes_ask
             lowest_yes_ask = 1 - no_bid
             if yes_bid:
                 spread = lowest_yes_ask - (yes_bid)
-            self.spread_label.config(text=f'{spread:.2f}')
+            self.ui.spread_label.config(text=f'{spread:.2f}')
 
         if no_ask and yes_ask:
             diff = yes_ask - no_ask
             if (diff >= 0):
-                self.yes_ask_label.config(foreground="green")
-                self.no_ask_label.config(foreground="red")
+                self.ui.yes_ask_label.config(foreground="green")
+                self.ui.no_ask_label.config(foreground="red")
             else:
-                self.yes_ask_label.config(foreground="red")
-                self.no_ask_label.config(foreground="green")
+                self.ui.yes_ask_label.config(foreground="red")
+                self.ui.no_ask_label.config(foreground="green")
 
         avg_60s = data2["avg_60s_data"]['value']
 
         if avg_60s:
-            self.current_benchmark.config(text=f'{avg_60s}')
+            self.ui.current_benchmark.config(text=f'{avg_60s}')
             avg_60s = Decimal(data2["avg_60s_data"]['value'])
 
             if self.current_strike is not None:
                 diff = avg_60s - self.current_strike
             
             if (diff >= 0):
-                self.current_benchmark.config(foreground="green")
+                self.ui.current_benchmark.config(foreground="green")
             else:
-                self.current_benchmark.config(foreground="red")
+                self.ui.current_benchmark.config(foreground="red")
 
         try:
-            self.last_60s_benchmark.config(text=f'{data2["last_60s_windowed_average_15min"]['value']}')
+            self.ui.last_60s_benchmark.config(text=f'{data2["last_60s_windowed_average_15min"]['value']}')
             final_benchmark = Decimal(data2["last_60s_windowed_average_15min"]['value'])
             if self.current_strike is not None:
                 diff = final_benchmark - self.current_strike
             
             if (diff >= 0):
-                self.last_60s_benchmark.config(foreground="green")
+                self.ui.last_60s_benchmark.config(foreground="green")
             else:
-                self.last_60s_benchmark.config(foreground="red")
+                self.ui.last_60s_benchmark.config(foreground="red")
         except Exception:
-            self.last_60s_benchmark.config(text=f'')
+            self.ui.last_60s_benchmark.config(text=f'')
 
         data3 = self.coinbase_socket.market_tickers[self.series_ticker]
-
         spot = data3['price']
 
         if spot:
-            self.current_value.config(text=f'{spot}')
+            self.ui.current_value.config(text=f'{spot}')
             spot = Decimal(spot)
             if self.current_strike is not None:
                 diff = spot - self.current_strike
             
             if (diff >= 0):
-                self.current_value.config(foreground="green")
+                self.ui.current_value.config(foreground="green")
             else:
-                self.current_value.config(foreground="red")
+                self.ui.current_value.config(foreground="red")
 
-        try:
-            obi = self.parent_app.api.get_obi(market_ticker)
-            self.obi_label.config(text=f'{obi:.4f}')
-        except Exception:
-            return
-
-    def start_refresh_market_view(self):
-        self.refresh_balance_running = True
+    def start_refresh_socket_data(self):
+        self.refresh_socket_data_running = True
 
         def worker():
             try:
-                self.refresh_market_view_loop(0.1)
+                self.refresh_socket_data_loop(0.1)
             except Exception as exc:
                 messagebox.showinfo('Error:', str(exc))          
             finally:
-                self.refresh_market_view_thread.set()
-                self.refresh_balance_running = False
+                self.refresh_socket_data_thread.set()
+                self.refresh_socket_data_running = False
                 self.root.after(0, lambda: None)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def start_refresh_strike(self):
-        self.refresh_strike_running = True
+    def start_refresh_api_data(self):
+        self.refresh_api_data_running = True
 
         def worker():
             try:
-                self.refresh_strike_loop(0.1)
+                self.refresh_api_data_loop(0.1)
             except Exception as exc:
                 messagebox.showinfo('Error:', str(exc))        
             finally:
-                self.refresh_strike_thread.set()
-                self.refresh_strike_running = False
+                self.refresh_api_data_thread.set()
+                self.refresh_api_data_running = False
                 self.root.after(0.1, lambda: None)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def refresh_strike_loop(self, interval):
-        while not self.refresh_strike_thread.wait(interval):
+    def refresh_api_data_loop(self, interval):
+        while not self.refresh_api_data_thread.wait(interval):
             try:
-                self.refresh_strike()
+                self.refresh_api_data()
             except Exception:
                 continue
             continue
 
-    def refresh_strike(self):
+    def refresh_api_data(self):
         data = self.kalshi_socket.market_tickers[self.series_ticker]
         market_ticker = data["market_ticker"]
 
@@ -341,11 +241,11 @@ class Machine:
                 try:
                     strike = self.parent_app.api.market(market_ticker).get("floor_strike")
                     if strike is not None:
-                        self.strike.config(text=f'Strike: {strike}')
+                        self.ui.strike.config(text=f'Strike: {strike}')
                         self.current_strike = Decimal(str(strike))
                         self.last_market_strike_updated = market_ticker
                     else:
-                        self.strike.config(text='Strike:')
+                        self.ui.strike.config(text='Strike:')
                         self.current_strike = None
                 except Exception:
                     return
@@ -353,11 +253,11 @@ class Machine:
             try:
                 strike = self.parent_app.api.market(market_ticker).get("floor_strike")
                 if strike is not None:
-                    self.strike.config(text=f'Strike: {strike}')
+                    self.ui.strike.config(text=f'Strike: {strike}')
                     self.current_strike = Decimal(str(strike))
                     self.last_market_strike_updated = market_ticker
                 else:
-                    self.strike.config(text='Strike:')
+                    self.ui.strike.config(text='Strike:')
                     self.current_strike = None
             except Exception:
                 return
@@ -401,11 +301,17 @@ class Machine:
         except Exception:
             return
 
+        try:
+            obi = self.parent_app.api.get_obi(market_ticker)
+            self.ui.obi_label.config(text=f'{obi:.4f}')
+        except Exception:
+            return
+
     def set_sockets(self, kalshi, coinbase):
         self.kalshi_socket = kalshi
         self.coinbase_socket = coinbase
-        self.start_refresh_market_view()
-        self.start_refresh_strike()
+        self.start_refresh_socket_data()
+        self.start_refresh_api_data()
 
     def update_settings(self, params):
         self.kelly_fraction = params.kelly_fraction
@@ -452,12 +358,12 @@ class Machine:
 
     def toggle_execution_loop(self):   
         try:
-            ticker, multiplier, api, bal_min, bal_max, estimation_method, market_wait_time, edge_minimum, interval, tp, sl, time_in_force = self.get_execution_loop_param()
+            ticker, multiplier, api, bal_min, bal_max, market_wait_time, edge_minimum, interval, tp, sl, time_in_force = self.get_execution_loop_param()
         except Exception as exc:
             messagebox.showinfo('Error:', str(exc))
 
         if self.loop_running == True:
-            self.write_to_machine('Halting')
+            self.ui.write_to_machine('Halting')
             self.loop_thread.set()
             self.loop_running = False
             return
@@ -467,7 +373,7 @@ class Machine:
 
         def worker():
             try:
-                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, api=api, constant_bankroll=bal_min, maximum_balance=bal_max, estimation_method=estimation_method, market_wait_time=market_wait_time,edge_minimum=edge_minimum, take_profit_percentage=tp,stop_loss_percentage=sl,time_in_force=time_in_force)
+                self.execution_loop(interval=interval, series_ticker=ticker, multiplier=multiplier, api=api, constant_bankroll=bal_min, maximum_balance=bal_max, market_wait_time=market_wait_time,edge_minimum=edge_minimum, take_profit_percentage=tp,stop_loss_percentage=sl,time_in_force=time_in_force)
             except Exception as exc:
                 messagebox.showinfo('Error:', str(exc))          
             finally:
@@ -512,22 +418,20 @@ class Machine:
         except (InvalidOperation, ValueError):
                 raise ValueError('bal_min and bal_max invalid.')
 
-        estimation_method = self.estimation_method
         market_wait_time = self.market_wait_time
         edge_minimum = self.edge_minimum
         interval = self.machine_interval
         time_in_force = self.time_in_force
 
-        return ticker, multiplier, api, bal_min, bal_max, estimation_method, market_wait_time, edge_minimum, interval, tp, sl, time_in_force
+        return ticker, multiplier, api, bal_min, bal_max, market_wait_time, edge_minimum, interval, tp, sl, time_in_force
 
     def execution_loop(self, interval, series_ticker, 
                        multiplier, api, constant_bankroll, maximum_balance,
-                       estimation_method, market_wait_time,edge_minimum,take_profit_percentage, stop_loss_percentage,time_in_force):
+                       market_wait_time,edge_minimum,take_profit_percentage, stop_loss_percentage,time_in_force):
         intent = INTEND_BUY
 
-        self.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER.")
+        self.ui.write_to_machine(f"Began execution with {multiplier:.2f} kelly wager multiplier, {series_ticker} TICKER.")
 
-        last_market = ""
         close_time = None
 
         while not self.loop_thread.wait(interval):
@@ -554,12 +458,11 @@ class Machine:
                         balance = float(self.parent_app.balance)
    
                     up_estimate, down_estimate = self.current_up_estimate, self.current_down_estimate
-                    self.write_to_machine(f'UP estimate: {(up_estimate*100):.2f}%; DOWN estimate {(down_estimate*100):.2f}%')
-                    #self.get_win_estimates(estimation_method,series_ticker,minutes_remaining)
+                    self.ui.write_to_machine(f'UP estimate: {(up_estimate*100):.2f}%; DOWN estimate {(down_estimate*100):.2f}%')
                     yes_ask = Decimal(str(data["yes_ask_dollars"]))
                     no_ask = 1 - Decimal(str(data["yes_bid_dollars"]))
                     up_wager, down_wager = self.get_wagers_in_dollars(yes_ask,no_ask,up_estimate,down_estimate,balance,multiplier,minutes_remaining)
-                    self.write_to_machine(f'UP price: ${(yes_ask):.2f}; DOWN price ${(no_ask):.2f}')
+                    self.ui.write_to_machine(f'UP price: ${(yes_ask):.2f}; DOWN price ${(no_ask):.2f}')
 
                     wager, limit, side, estimate, edge = self.select_preferred_side(up_wager,down_wager,yes_ask,no_ask, up_estimate, down_estimate)
                     count, limit = self.get_contract_count(wager, limit)
@@ -575,13 +478,13 @@ class Machine:
                     continue
                 except MonitorStateError as exc:
                     intent = INTEND_SELL
-                    self.write_to_machine(f'{exc} Restarting on {intent}.')
+                    self.ui.write_to_machine(f'{exc} Restarting on {intent}.')
                     continue
                 except Exception as exc:
-                    self.write_to_machine(f'{exc} Restarting.')
+                    self.ui.write_to_machine(f'{exc} Restarting.')
                     continue
                 except ValueError as e:
-                    self.write_to_machine(f'{e} Restarting.')
+                    self.ui.write_to_machine(f'{e} Restarting.')
                     continue
             else:
                 try:
@@ -596,41 +499,35 @@ class Machine:
                     current_time = datetime.now(timezone.utc)
                     minutes_remaining = max(0, (close_time - current_time).total_seconds() / 60)
                     up_estimate, down_estimate = self.current_up_estimate, self.current_down_estimate
-                    #self.get_win_estimates(estimation_method, series_ticker,minutes_remaining)
                     yes_bid = Decimal(str(data["yes_bid_dollars"]))
                     no_bid = 1 - Decimal(str(data["yes_ask_dollars"]))
-
-                    self.write_to_machine(f'UP price: ${(yes_bid):.2f}; DOWN price ${(no_bid):.2f}')
-
+                    self.ui.write_to_machine(f'UP price: ${(yes_bid):.2f}; DOWN price ${(no_bid):.2f}')
                     count = Decimal(str(self.last_order_count))
-                    self.force_sell_button.configure(state='normal')
-
+                    self.ui.force_sell_button.configure(state='normal')
                     estimate = up_estimate if side == SIDE_UP else down_estimate
                     bid = yes_bid if side == SIDE_UP else no_bid
-
                     if self.extension_e == True:
-                        self.extension_e_func(bid, minutes_remaining, estimate)
+                        self.extension_e_func(bid, minutes_remaining)
                     else:
                         self.review_bid(take_profit_percentage, stop_loss_percentage, bid)
-
                     fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True, IMMEDIATE_OR_CANCEL)
                     self.review_sell(fill_count, count)
-                    self.write_to_machine(f'restarting on {intent}.')
+                    self.ui.write_to_machine(f'restarting on {intent}.')
                     intent = INTEND_BUY
-                    self.force_sell_button.configure(state='disabled')
-                    self.clear_program_order_display()
+                    self.ui.force_sell_button.configure(state='disabled')
+                    self.ui.clear_program_order_display()
                     continue
                 except MonitorStateError:
                     intent = INTEND_BUY
-                    self.write_to_machine(f'Restarting on {intent}.')
-                    self.force_sell_button.configure(state='disabled')
-                    self.clear_program_order_display()
+                    self.ui.write_to_machine(f'Restarting on {intent}.')
+                    self.ui.force_sell_button.configure(state='disabled')
+                    self.ui.clear_program_order_display()
                     continue
                 except Exception as exc:
-                    self.write_to_machine(f'{exc} Restarting.')
+                    self.ui.write_to_machine(f'{exc} Restarting.')
                     continue
                 except ValueError as e:
-                    self.write_to_machine(f'{e} Restarting.')
+                    self.ui.write_to_machine(f'{e} Restarting.')
                     continue
         return
     
@@ -639,20 +536,13 @@ class Machine:
             raise ValueError(f'Failed to sell, restarting loop.')
         else:
             new_count = qty - fill_count
-            self.write_to_machine(f'Sold {fill_count} contracts. {new_count} left.')
+            self.ui.write_to_machine(f'Sold {fill_count} contracts. {new_count} left.')
             self.save_program_order_history(self.last_order_side, self.last_order_price, new_count, self.last_order_market_ticker, self.last_edge)
 
             if (new_count <= 0.0):
                 raise MonitorStateError("All contracts sold or unavailable.")
             else:
                 raise ValueError("Unsettled contracts still available in position.")
-
-    def get_market_data_and_market_ticker(self, api, series_ticker):
-        markets = api.markets(series_ticker)['markets']
-        market_data = markets[0]
-        market_ticker = market_data['ticker']
-        self.write_to_machine(f'Market ticker: {market_ticker}')
-        return market_data, market_ticker
 
     def verify_market_positions(self, api, market_ticker, intent):
         positions = api.get_pages('/portfolio/positions', 'market_positions', {'ticker': market_ticker})
@@ -738,23 +628,17 @@ class Machine:
             )
 
         down_win_estimate = 1 - up_win_estimate
-
-        #if up_win_estimate:
-        #    data = self.kalshi_socket.market_tickers[self.series_ticker]
-        #    market_ticker = data["market_ticker"]
-        #    self.briar_recorder.append_to_list(up_win_estimate, market_ticker, self.estimation_method)
-
-        self.up_estimated_chance.config(text=f'{up_win_estimate*100:.2f}%')
-        self.down_estimated_chance.config(text=f'{down_win_estimate*100:.2f}%')
+        self.ui.up_estimated_chance.config(text=f'{up_win_estimate*100:.2f}%')
+        self.ui.down_estimated_chance.config(text=f'{down_win_estimate*100:.2f}%')
 
         diff = up_win_estimate - down_win_estimate
 
         if (diff > 0):
-            self.up_estimated_chance.config(foreground="green")
-            self.down_estimated_chance.config(foreground="red")
+            self.ui.up_estimated_chance.config(foreground="green")
+            self.ui.down_estimated_chance.config(foreground="red")
         else:
-            self.up_estimated_chance.config(foreground="red")
-            self.down_estimated_chance.config(foreground="green")
+            self.ui.up_estimated_chance.config(foreground="red")
+            self.ui.down_estimated_chance.config(foreground="green")
         return up_win_estimate, down_win_estimate
 
     def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier,minutes_remaining):
@@ -766,7 +650,7 @@ class Machine:
         kelly_up_wager = kelly_calculator.calculate(up_estimate, up_price, bankroll, multiplier)
         kelly_down_wager = kelly_calculator.calculate(down_estimate, down_price, bankroll, multiplier)
 
-        self.write_to_machine(f'UP wager: ${kelly_up_wager:.2f}; DOWN wager: ${kelly_down_wager:.2f}')
+        self.ui.write_to_machine(f'UP wager: ${kelly_up_wager:.2f}; DOWN wager: ${kelly_down_wager:.2f}')
         return kelly_up_wager, kelly_down_wager
 
     def check_edge(self, count, limit, estimate, edge_minimum):
@@ -788,7 +672,7 @@ class Machine:
         if not (edge >= edge_minimum):
             raise Exception(f"Edge {edge:.4f} < edge_minimum {edge_minimum:.4f}")
 
-        self.write_to_machine(f"Edge {edge:.2f} >= edge_minimum {edge_minimum:.2f}")
+        self.ui.write_to_machine(f"Edge {edge:.2f} >= edge_minimum {edge_minimum:.2f}")
 
     def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, up_estimate, down_estimate):
         up_edge = Decimal(up_estimate) - up_price
@@ -796,11 +680,11 @@ class Machine:
 
         if (up_edge >= down_edge) and (up_edge > 0):
                 if up_price:
-                    self.write_to_machine(f'Wager: ${kelly_up_wager:.2f}; Limit: ${(up_price):.2f}; Side: {SIDE_UP}')
+                    self.ui.write_to_machine(f'Wager: ${kelly_up_wager:.2f}; Limit: ${(up_price):.2f}; Side: {SIDE_UP}')
                 return kelly_up_wager, up_price, SIDE_UP, up_estimate, up_edge
         elif (down_edge > up_edge) and (down_edge > 0):
                 if down_price:
-                    self.write_to_machine(f'Wager: ${kelly_down_wager:.2f}; Limit: ${(down_price):.2f}; Side: {SIDE_DOWN}')
+                    self.ui.write_to_machine(f'Wager: ${kelly_down_wager:.2f}; Limit: ${(down_price):.2f}; Side: {SIDE_DOWN}')
                 return kelly_down_wager, down_price, SIDE_DOWN, down_estimate, down_edge
         else:
             raise Exception('No edge.')
@@ -822,7 +706,7 @@ class Machine:
         if count <= 0.01:
             raise ValueError("Contract count < 0.01.")
 
-        self.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
+        self.ui.write_to_machine(f'Count: {count:.2f}; Adjusted limit: ${limit}')
 
         return count, limit
 
@@ -842,7 +726,7 @@ class Machine:
                 raise ValueError(f'Limit < ${min:.2f} under 5 minutes.')
     
     def verify_index_balance(self, api, market_ticker, estimated_total):
-        self.write_to_machine("Checking for sufficient funds in index...")
+        self.ui.write_to_machine("Checking for sufficient funds in index...")
         index = api.market(market_ticker)["exchange_index"] 
         balances_by_exchange = {
             entry["exchange_index"]: Decimal(entry["balance"])
@@ -857,14 +741,14 @@ class Machine:
         transfer_id = str(uuid4())
 
         if index_balance < estimated_total:
-            self.write_to_machine("Initiating transfer...")
+            self.ui.write_to_machine("Initiating transfer...")
             api.transfer_between_indexes(source, index, shortfall, transfer_id)
-            self.write_to_machine("Transferred.")
-            self.write_to_machine("Sufficient funds held. Proceeding...")
-            self.write_to_machine("Balance verified.")
+            self.ui.write_to_machine("Transferred.")
+            self.ui.write_to_machine("Sufficient funds held. Proceeding...")
+            self.ui.write_to_machine("Balance verified.")
         else:
-            self.write_to_machine("Sufficient funds held. Proceeding...")
-            self.write_to_machine("Balance verified.")
+            self.ui.write_to_machine("Sufficient funds held. Proceeding...")
+            self.ui.write_to_machine("Balance verified.")
         return
 
     def calculate_fees(self, count, contract_price):
@@ -889,7 +773,7 @@ class Machine:
 
         fill_count = Decimal(str(order_result['fill_count']))
         if str(time_in_force) != str(GOOD_TILL_CANCELED) and fill_count > 0:
-            self.write_to_machine(f'Fill count: {fill_count}')
+            self.ui.write_to_machine(f'Fill count: {fill_count}')
         return fill_count
 
     def review_attempt(self, fill_count, selected_side, selected_limit, market_ticker, time_in_force, count, edge):
@@ -904,7 +788,7 @@ class Machine:
             self.save_program_order_history(selected_side, selected_limit, fill_count, market_ticker, edge)
             raise MonitorStateError('Order successful.')
 
-    def extension_e_func(self, bid, estimate):
+    def extension_e_func(self, bid):
         original_price = Decimal(str(self.last_order_price))
 
         percent_change = ((bid/original_price) - 1)
@@ -924,14 +808,14 @@ class Machine:
         print(stop)
         print(bid)
 
-        self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
+        self.ui.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
 
         if percent_change < 0:
-            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-            self.last_order_price_change.config(foreground="red")
+            self.ui.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
+            self.ui.last_order_price_change.config(foreground="red")
         else:
-            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-            self.last_order_price_change.config(foreground="green")
+            self.ui.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
+            self.ui.last_order_price_change.config(foreground="green")
 
         if stop < bid <= target:
             raise Exception(f'Holding.')
@@ -941,13 +825,13 @@ class Machine:
         target = original_price * (1 + tp)
         stop = original_price * (1 - sl)
         percent_change = ((bid/original_price) - 1)
-        self.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
+        self.ui.write_to_machine(f'Current price: ${bid:.2f}; {percent_change * 100:.2f}%;')
         if percent_change < 0:
-            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-            self.last_order_price_change.config(foreground="red")
+            self.ui.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
+            self.ui.last_order_price_change.config(foreground="red")
         else:
-            self.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
-            self.last_order_price_change.config(foreground="green")
+            self.ui.last_order_price_change.config(text=f'${bid:.2f} ({percent_change * 100:.2f}%)')
+            self.ui.last_order_price_change.config(foreground="green")
         if stop < bid < target:
             raise Exception(f'Holding.')
 
@@ -978,20 +862,20 @@ class Machine:
             self.last_order_price = last_order_file.get("price", "")
             self.last_edge = last_order_file.get("edge","")
 
-            self.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
-            self.last_order_price_label.config(text=f"Contract price: ${last_order_file.get("price", "")}")
-            self.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")} (Total: ${(Decimal(self.last_order_count) * Decimal(self.last_order_price)):.2f})")
+            self.ui.last_order_side_label.config(text=f"Side: {last_order_file.get("side", "")}")
+            self.ui.last_order_price_label.config(text=f"Contract price: ${last_order_file.get("price", "")}")
+            self.ui.last_order_count_label.config(text=f"Count: {last_order_file.get("count", "")} (Total: ${(Decimal(self.last_order_count) * Decimal(self.last_order_price)):.2f})")
             return self.last_order_side, self.last_order_market_ticker
         except (OSError, ValueError) as exc:
             return None,None
 
     def force_attempt_sell_all(self):
-        self.force_sell_button.configure(state='disabled')
+        self.ui.force_sell_button.configure(state='disabled')
         try:
             api = self.parent_app.api
-            self.write_to_machine(f'Attempting to force sell.')
+            self.ui.write_to_machine(f'Attempting to force sell.')
             side, market_ticker = self.load_program_order_history()
-            self.write_to_machine(f'Market ticker: {market_ticker}')
+            self.ui.write_to_machine(f'Market ticker: {market_ticker}')
             self.verify_market_positions(api, market_ticker,INTEND_SELL)
             data = self.kalshi_socket.market_tickers[self.series_ticker]
 
@@ -1020,16 +904,12 @@ class Machine:
                 "Hi.",
                 "Attempted. Check status.",
             )
-            self.write_to_machine(str(exc))
-            self.force_sell_button.configure(state='disabled')
+            self.ui.write_to_machine(str(exc))
+            self.ui.force_sell_button.configure(state='disabled')
             return
 
-    def write_to_machine(self, text):
-        self.app_text.configure(state='normal')
-        self.app_text.insert(1.0, f'[{dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%S")}] {text}\n')
-
     def check_wait_time(self, minutes_remaining, wait_time):
-        self.write_to_machine(f'Minutes left: {minutes_remaining:.2f}')
+        self.ui.write_to_machine(f'Minutes left: {minutes_remaining:.2f}')
 
         if (15 - wait_time < minutes_remaining):
             raise Exception("Waiting...")
