@@ -124,3 +124,20 @@ class KalshiAPI:
         average = mean(Decimal(str(row[0])) for row in rows if abs(Decimal(price)-Decimal(str(row[0]))) <= 0.05)
         qty = sum((Decimal(str(row[1])) for row in rows if Decimal(str(row[0])) == price), Decimal('0'))
         return price, qty
+
+    def get_obi(self, ticker):
+            data = self.get('/markets/' + ticker + '/orderbook')
+            book = data.get('orderbook_fp', {})
+    
+            yes_rows = book.get('yes_dollars', [])
+            no_rows = book.get('no_dollars', [])
+    
+            if not yes_rows or not no_rows:
+                return Decimal('0')
+            
+            yes_qty = sum((Decimal(str(row[1])) for row in yes_rows))
+            no_qty = sum((Decimal(str(row[1])) for row in no_rows))
+    
+            obi = (yes_qty - no_qty)/(yes_qty + no_qty)
+    
+            return obi

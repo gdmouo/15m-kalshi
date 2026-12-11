@@ -6,7 +6,8 @@ from decimal import Decimal, InvalidOperation, ROUND_UP
 from uuid import uuid4
 from datetime import datetime, timezone
 import datetime as dt
-import re
+
+from briar_recorder import (BriarRecorder)
 
 from config import (
     INTEND_BUY,
@@ -20,6 +21,7 @@ from config import (
     LOGONORMAL,
     EMPIRICAL,
     ABLITERATION_T,
+    WHATEVERTHISIS,
     MIX,
     GOOD_TILL_CANCELED,
 )
@@ -72,6 +74,13 @@ class Machine:
         self.refresh_market_view_thread = threading.Event()
         self.refresh_market_view_running = False
 
+        self.briar_recorder = BriarRecorder(self.parent_app)
+
+        self.briar_recorder_2 = BriarRecorder(self.parent_app)
+        self.briar_recorder_3 = BriarRecorder(self.parent_app)
+        self.briar_recorder_4 = BriarRecorder(self.parent_app)
+        self.briar_recorder_5 = BriarRecorder(self.parent_app)
+
         self.kelly_fraction = ""
         self.minimum_balance = 0
         self.maximum_balance = 0
@@ -96,6 +105,12 @@ class Machine:
             self.update_settings(params)
         self.build_ui()
 
+    def build_ui(self):
+        self.build_market_view()
+        self.build_market_metrics()
+        self.build_last_order_view_ui()
+        self.build_machine_text_box_ui()
+
     def build_market_view(self):
         frame = ttk.LabelFrame(self.panel, text=f'{self.series_ticker}', padding=10)
         frame.pack(fill='x', pady=5)
@@ -106,18 +121,84 @@ class Machine:
         self.ticker_label.pack(side='left')
 
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        #ttk.Label(row, text='UP bid: ').pack(side='left')
-        #self.yes_bid_label = ttk.Label(row, text='')
-        #self.yes_bid_label.pack(side='left')
         ttk.Label(row, text='UP ask: ').pack(side='left')
         self.yes_ask_label = ttk.Label(row, text='')
         self.yes_ask_label.pack(side='left')
-        #ttk.Label(row, text='DOWN bid: ').pack(side='left')
-        #self.no_bid_label = ttk.Label(row, text='')
-        #self.no_bid_label.pack(side='left')
         ttk.Label(row, text='DOWN ask: ').pack(side='left')
         self.no_ask_label = ttk.Label(row, text='')
         self.no_ask_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='Spread: ').pack(side='left')
+        self.spread_label = ttk.Label(row, text='')
+        self.spread_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='OBI: ').pack(side='left')
+        self.obi_label = ttk.Label(row, text='')
+        self.obi_label.pack(side='left')
+
+    def build_market_metrics(self):
+        frame = ttk.LabelFrame(self.panel, text=f'Metrics', padding=10)
+        frame.pack(fill='x', pady=5)
+
+        row = ttk.Frame(frame); row.pack(fill='x')
+        ttk.Label(row, text='UP est:').pack(side='left')
+        self.up_estimated_chance = ttk.Label(row, text='')
+        self.up_estimated_chance.pack(side='left')
+        ttk.Label(row, text='DOWN est:').pack(side='left')
+        self.down_estimated_chance = ttk.Label(row, text='')
+        self.down_estimated_chance.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.strike = ttk.Label(row, text='Strike: ')
+        self.strike.pack(side='left')
+
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='Last 60s benchmark:').pack(side='left')
+        self.last_60s_benchmark = ttk.Label(row, text='')
+        self.last_60s_benchmark.pack(side='left')
+
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='Current spot: ').pack(side='left')
+        self.current_value = ttk.Label(row, text='')
+        self.current_value.pack(side='left')
+        self.value_difference = ttk.Label(row, text='')
+        self.value_difference.pack(side='left')
+
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='Current benchmark:').pack(side='left')
+        self.current_benchmark = ttk.Label(row, text='')
+        self.current_benchmark.pack(side='left')
+
+    def build_machine_text_box_ui(self):
+        frame = ttk.LabelFrame(self.panel, text='Machine', padding=10)
+        frame.pack(fill='x', pady=7)
+        row = ttk.Frame(frame); row.pack(fill='x')
+        self.app_text = tk.Text(row, height=70)
+        self.app_text.pack(fill='both', expand=True)
+
+    def build_last_order_view_ui(self):
+        frame = ttk.LabelFrame(self.panel, text='Position', padding=10)
+        frame.pack(fill='x', pady=5)
+        row = ttk.Frame(frame); row.pack(fill='x')
+        self.last_order_side_label = ttk.Label(row, text='Side: -')
+        self.last_order_side_label.pack(side='left')
+        self.last_order_count_label = ttk.Label(row, text='Count: -')
+        self.last_order_count_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.last_order_price_label = ttk.Label(row, text='Contract price: -')
+        self.last_order_price_label.pack(side='left')
+        self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
+        self.last_order_price_change.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
+        self.force_sell_button.pack(side='right')
+        self.force_sell_button.configure(state='disabled')
+
+    def clear_program_order_display(self):
+        self.last_order_side_label.config(text=f"Side: -")
+        self.last_order_price_label.config(text=f"Contract price: - Current: ( - )")
+        self.last_order_price_change.config(text='')
+        self.last_order_count_label.config(text=f"Count: -")
+        self.force_sell_button.configure(state='disabled')
 
     def refresh_market_view_loop(self, interval):
         while not self.refresh_market_view_thread.wait(interval):
@@ -131,23 +212,30 @@ class Machine:
         data = self.kalshi_socket.market_tickers[self.series_ticker]
         data2 = self.kalshi_socket.crypto_benchmarks[self.series_ticker]
         market_ticker = data["market_ticker"]
-        past_ticker = self.ticker_label.cget("text")
         self.ticker_label.config(text=f'{market_ticker}')
 
         yes_bid = data["yes_bid_dollars"]
+        yes_ask = data["yes_ask_dollars"]
+
         if yes_bid:
-            #self.yes_bid_label.config(text=f'{Decimal(yes_bid):.2f}')
             yes_bid = Decimal(yes_bid)
             no_ask = 1 - yes_bid 
             self.no_ask_label.config(text=f'${Decimal(no_ask):.2f}')
 
-        yes_ask = data["yes_ask_dollars"]
+            lowest_no_ask = 1 - yes_bid
+            if yes_ask:
+                spread = lowest_no_ask - (1 - Decimal(yes_ask))
+            self.spread_label.config(text=f'{spread}')
+            
         if yes_ask:
             yes_ask = Decimal(yes_ask)
             self.yes_ask_label.config(text=f'${Decimal(yes_ask):.2f}')
             
             no_bid = 1 - yes_ask
-            #self.no_bid_label.config(text=f'{Decimal(no_bid):.2f}')
+            lowest_yes_ask = 1 - no_bid
+            if yes_bid:
+                spread = lowest_yes_ask - (yes_bid)
+            self.spread_label.config(text=f'{spread:.2f}')
 
         if no_ask and yes_ask:
             diff = yes_ask - no_ask
@@ -157,7 +245,7 @@ class Machine:
             else:
                 self.yes_ask_label.config(foreground="red")
                 self.no_ask_label.config(foreground="green")
-                
+
         avg_60s = data2["avg_60s_data"]['value']
 
         if avg_60s:
@@ -199,6 +287,12 @@ class Machine:
                 self.current_value.config(foreground="green")
             else:
                 self.current_value.config(foreground="red")
+
+        try:
+            obi = self.parent_app.api.get_obi(market_ticker)
+            self.obi_label.config(text=f'{obi:.4f}')
+        except Exception:
+            return
 
     def start_refresh_market_view(self):
         self.refresh_balance_running = True
@@ -345,12 +439,6 @@ class Machine:
         self.extension_f = params.extension_f
         self.extension_g = params.extension_g
         self.time_in_force = params.time_in_force
-
-    def build_ui(self):
-        self.build_market_view()
-        self.build_market_metrics()
-        self.build_last_order_view_ui()
-        self.build_machine_text_box_ui()
 
     def run_worker(self, job, success, error=None):
         def worker():
@@ -594,7 +682,6 @@ class Machine:
                     raise MonitorStateError("Invalid.")
                 
     def get_win_estimates(self, estimation_method, series_ticker,minutes_to_close):
-
         if self.current_strike is not None:
             strike = self.current_strike
         else:
@@ -617,11 +704,31 @@ class Machine:
             up_win_estimate = up_t
         elif (estimation_method == MIX):
             estimator = WinEstimator(series_ticker)
+            estimator2 = CrapVagina(series_ticker)
             up_log = estimator.prob_above_lognormal(minutes_to_close,strike,current_price)
             up_emp =  estimator.prob_above_empirical(minutes_to_close,strike,current_price)
             up_t = estimator.prob_above_t_mc(strike,current_price,minutes_to_close)
-            up_mix = 0.33 * (up_log) + 0.33 * (up_emp) + 0.33 * (up_t) 
+            up_wha = estimator2.prob_above_settlement(
+                strike=self.current_strike,
+                close_time=self.current_close_time.timestamp(),
+                benchmark=self.kalshi_socket.crypto_benchmarks[series_ticker],
+            )
+            up_mix = 0.25 * (up_log) + 0.25 * (up_emp) + 0.25 * (up_t) + 0.25 * (up_wha)
             up_win_estimate = up_mix
+
+            data = self.kalshi_socket.market_tickers[self.series_ticker]
+            market_ticker = data["market_ticker"]
+
+            if up_log:
+                self.briar_recorder.append_to_list(up_win_estimate, market_ticker, LOGONORMAL)
+            if up_emp:
+                self.briar_recorder_2.append_to_list(up_win_estimate, market_ticker, EMPIRICAL)
+            if up_t:
+                self.briar_recorder_3.append_to_list(up_win_estimate, market_ticker, ABLITERATION_T)
+            if up_wha:
+                self.briar_recorder_4.append_to_list(up_win_estimate, market_ticker, WHATEVERTHISIS)
+            if up_mix:
+                self.briar_recorder_5.append_to_list(up_win_estimate, market_ticker, MIX)
         else:
             estimator = CrapVagina(series_ticker)
             up_win_estimate = estimator.prob_above_settlement(
@@ -632,7 +739,10 @@ class Machine:
 
         down_win_estimate = 1 - up_win_estimate
 
-        
+        #if up_win_estimate:
+        #    data = self.kalshi_socket.market_tickers[self.series_ticker]
+        #    market_ticker = data["market_ticker"]
+        #    self.briar_recorder.append_to_list(up_win_estimate, market_ticker, self.estimation_method)
 
         self.up_estimated_chance.config(text=f'{up_win_estimate*100:.2f}%')
         self.down_estimated_chance.config(text=f'{down_win_estimate*100:.2f}%')
@@ -875,34 +985,6 @@ class Machine:
         except (OSError, ValueError) as exc:
             return None,None
 
-    def clear_program_order_display(self):
-        self.last_order_side_label.config(text=f"Side: -")
-        self.last_order_price_label.config(text=f"Contract price: - Current: ( - )")
-        self.last_order_price_change.config(text='')
-        self.last_order_count_label.config(text=f"Count: -")
-
-        #self.win_estimate.config(text="")
-        self.force_sell_button.configure(state='disabled')
-
-
-    def build_last_order_view_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Position', padding=10)
-        frame.pack(fill='x', pady=5)
-        row = ttk.Frame(frame); row.pack(fill='x')
-        self.last_order_side_label = ttk.Label(row, text='Side: -')
-        self.last_order_side_label.pack(side='left')
-        self.last_order_count_label = ttk.Label(row, text='Count: -')
-        self.last_order_count_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.last_order_price_label = ttk.Label(row, text='Contract price: -')
-        self.last_order_price_label.pack(side='left')
-        self.last_order_price_change = ttk.Label(row, text='Current: - ( - )')
-        self.last_order_price_change.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.force_sell_button = ttk.Button(row, text='Attempt sell all', command=self.force_attempt_sell_all)
-        self.force_sell_button.pack(side='right')
-        self.force_sell_button.configure(state='disabled')
-
     def force_attempt_sell_all(self):
         self.force_sell_button.configure(state='disabled')
         try:
@@ -941,45 +1023,6 @@ class Machine:
             self.write_to_machine(str(exc))
             self.force_sell_button.configure(state='disabled')
             return
-
-    def build_market_metrics(self):
-        frame = ttk.LabelFrame(self.panel, text=f'Metrics', padding=10)
-        frame.pack(fill='x', pady=5)
-
-        row = ttk.Frame(frame); row.pack(fill='x')
-        ttk.Label(row, text='UP est:').pack(side='left')
-        self.up_estimated_chance = ttk.Label(row, text='')
-        self.up_estimated_chance.pack(side='left')
-        ttk.Label(row, text='DOWN est:').pack(side='left')
-        self.down_estimated_chance = ttk.Label(row, text='')
-        self.down_estimated_chance.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        self.strike = ttk.Label(row, text='Strike: ')
-        self.strike.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Last 60s benchmark:').pack(side='left')
-        self.last_60s_benchmark = ttk.Label(row, text='')
-        self.last_60s_benchmark.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Current spot: ').pack(side='left')
-        self.current_value = ttk.Label(row, text='')
-        self.current_value.pack(side='left')
-        self.value_difference = ttk.Label(row, text='')
-        self.value_difference.pack(side='left')
-
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Current benchmark:').pack(side='left')
-        self.current_benchmark = ttk.Label(row, text='')
-        self.current_benchmark.pack(side='left')
-
-    def build_machine_text_box_ui(self):
-        frame = ttk.LabelFrame(self.panel, text='Machine', padding=10)
-        frame.pack(fill='x', pady=7)
-        row = ttk.Frame(frame); row.pack(fill='x')
-        self.app_text = tk.Text(row, height=70)
-        self.app_text.pack(fill='both', expand=True)
 
     def write_to_machine(self, text):
         self.app_text.configure(state='normal')

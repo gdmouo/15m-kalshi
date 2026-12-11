@@ -46,6 +46,8 @@ MACHINE_B_ORDER_HISTORY_FILE = project_dir / "files/.machine_b_order_history.jso
 MACHINE_C_ORDER_HISTORY_FILE = project_dir / "files/.machine_c_order_history.json"
 MACHINE_D_ORDER_HISTORY_FILE = project_dir / "files/.machine_d_order_history.json"
 
+BRIAR_FILE = project_dir / "files/.briar_file.json"
+
 KELLY_QUARTER_FRACTION = 0.25
 
 FILL_OR_KILL = "fill_or_kill"

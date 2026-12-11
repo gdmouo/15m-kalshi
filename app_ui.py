@@ -4,7 +4,7 @@ from tkinter import ttk, filedialog
 from config import(LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, WHATEVERTHISIS, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
                    PRODUCTION, IMMEDIATE_OR_CANCEL, FILL_OR_KILL, GOOD_TILL_CANCELED, ExecutionLoopParams)
 
-class UI:
+class APP_UI:
     def __init__(self, root, app):
         self.root = root
         self.app = app
