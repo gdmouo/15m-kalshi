@@ -175,7 +175,7 @@ class AppUI:
         )
         self.estimation_method_combo.pack(side="left")
 
-        row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
+        #row = ttk.Frame(left); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='Buy time in force: ', width = 15).pack(side='left')
                 
         self.time_in_force = tk.StringVar(value=IMMEDIATE_OR_CANCEL)
@@ -184,7 +184,7 @@ class AppUI:
         row,
         textvariable=self.time_in_force,
         values=[
-            IMMEDIATE_OR_CANCEL,FILL_OR_KILL,GOOD_TILL_CANCELED
+            IMMEDIATE_OR_CANCEL,FILL_OR_KILL
         ],
         state="readonly",
         width=18
@@ -207,12 +207,12 @@ class AppUI:
         )
         self.kelly_fraction_combo.pack(side="left")
 
-        row = ttk.Frame(left); row.pack(fill='x')
+        #row = ttk.Frame(left); row.pack(fill='x')
         ttk.Label(row, text='Take profit %').pack(side='left')
         self.tp_entry = ttk.Entry(row, width=7)
         self.tp_entry.insert(0, '50')
         self.tp_entry.pack(side='left', padx=5)
-        ttk.Label(row, text='Stop loss %').pack(side='left')
+        #ttk.Label(row, text='Stop loss %').pack(side='left')
         self.sl_entry = ttk.Entry(row, width=7)
         self.sl_entry.insert(0, '50')
         self.sl_entry.pack(side='left', padx=5)
@@ -231,7 +231,7 @@ class AppUI:
         self.extension_b_bool = tk.BooleanVar(value=False)
         self.extension_b_checkbox = ttk.Checkbutton(
             row,
-            text="Raise minimum to 40 cents within last 5 minutes",
+            text="Just choose winning side",
             variable=self.extension_b_bool,
             command=None
         )
@@ -287,6 +287,16 @@ class AppUI:
         )
         self.extension_g_checkbox.pack(side='left')
 
+        row = ttk.Frame(right); row.pack(fill='x')
+        self.extension_h_bool = tk.BooleanVar(value=False)
+        self.extension_h_checkbox = ttk.Checkbutton(
+            row,
+            text="Consider Kalshi OBI",
+            variable=self.extension_h_bool,
+            command=None
+        )
+        self.extension_h_checkbox.pack(side='left')
+
     def browse_pem(self):
         path = filedialog.askopenfilename(
             title="Select Kalshi private key PEM",
@@ -311,6 +321,7 @@ class AppUI:
         self.extension_e_checkbox.state(["!disabled"])
         self.extension_f_checkbox.state(["!disabled"])
         self.extension_g_checkbox.state(["!disabled"])
+        self.extension_h_checkbox.state(["!disabled"])
         self.tp_entry.configure(state='normal')
         self.sl_entry.configure(state='normal')
         self.enable_m_a_checkbox.state(["!disabled"])
@@ -335,6 +346,7 @@ class AppUI:
         self.extension_e_checkbox.state(["disabled"])
         self.extension_f_checkbox.state(["disabled"])
         self.extension_g_checkbox.state(["disabled"])
+        self.extension_h_checkbox.state(["disabled"])
         self.tp_entry.configure(state='disabled')
         self.sl_entry.configure(state='disabled')
         self.enable_m_a_checkbox.state(["disabled"])

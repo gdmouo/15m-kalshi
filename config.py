@@ -21,6 +21,7 @@ class ExecutionLoopParams:
     extension_e: bool
     extension_f: bool
     extension_g: bool
+    extension_h: bool
     time_in_force: str
     
 DEMO_URL = 'https://external-api.demo.kalshi.co/trade-api/v2'
@@ -68,7 +69,7 @@ SUPPORTED_CRYPTO = {
 DEMO = "Demo"
 PRODUCTION = "Production"
 
-LOGONORMAL = "Logonormal"
+LOGONORMAL = "Lognormal"
 EMPIRICAL = "Empirical"
 ABLITERATION_T = "ABLITERATION_T"
 MIX = "MIX"

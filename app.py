@@ -9,6 +9,7 @@ from kalshi_api import (KalshiAPI)
 from kalshi_websocket import (KalshiWebSocket)
 from machine import (Machine)
 from coinbase_websocket import(CoinbaseWebSocket)
+from coinbase_api import (CoinbaseAPI)
 
 from config import(SERIES_TICKERS, SETTINGS_FILE, LOGONORMAL, EMPIRICAL, ABLITERATION_T, MIX, WHATEVERTHISIS, QUARTER_KELLY, FULL_KELLY, HALF_KELLY, DEMO,
                    PRODUCTION, IMMEDIATE_OR_CANCEL, FILL_OR_KILL, GOOD_TILL_CANCELED, ExecutionLoopParams, MACHINE_A_ORDER_HISTORY_FILE, 
@@ -19,6 +20,7 @@ REFRESH_BALANCE_INTERVAL = 5
 class App:
     def __init__(self, root):
         self.root = root
+        self.coinbase_api = CoinbaseAPI()
         self.ui = AppUI(root, self)
         self.api = None
         self.balance = 0
@@ -136,7 +138,12 @@ class App:
             "extension_e": ui.extension_e_bool.get(),
             "extension_f": ui.extension_f_bool.get(),
             "extension_g": ui.extension_g_bool.get(),
+            "extension_h": ui.extension_h_bool.get(),
             "time_in_force": ui.time_in_force.get(),
+            "machine_a_enabled": ui.enable_m_a.get(),
+            "machine_b_enabled": ui.enable_m_b.get(),
+            "machine_c_enabled": ui.enable_m_c.get(),
+            "machine_d_enabled": ui.enable_m_d.get(),
         }
 
         with open(SETTINGS_FILE, "w", encoding="utf-8") as file:
@@ -202,7 +209,7 @@ class App:
                 ui.environment.set(environment)
 
             time_in_force = settings.get("time_in_force","")
-            if time_in_force in (IMMEDIATE_OR_CANCEL,FILL_OR_KILL,GOOD_TILL_CANCELED):
+            if time_in_force in (IMMEDIATE_OR_CANCEL,FILL_OR_KILL):
                 ui.time_in_force.set(time_in_force)
 
             api_key=settings.get("kalshi_api_key", "")
@@ -243,6 +250,15 @@ class App:
 
             extension_g=settings.get("extension_g", False)
             ui.extension_g_bool.set(extension_g)
+
+            extension_h=settings.get("extension_h", False)
+            ui.extension_h_bool.set(extension_h)
+
+            ui.enable_m_a.set(settings.get("machine_a_enabled", False))
+            ui.enable_m_b.set(settings.get("machine_b_enabled", False))
+            ui.enable_m_c.set(settings.get("machine_c_enabled", False))
+            ui.enable_m_d.set(settings.get("machine_d_enabled", False))
+            
             
             return ExecutionLoopParams(
                 kelly_fraction=kelly_fraction,
@@ -261,6 +277,7 @@ class App:
                 extension_e=extension_e,
                 extension_f=extension_f,
                 extension_g=extension_g,
+                extension_h=extension_h,
                 time_in_force=time_in_force
             )    
         except (OSError, ValueError) as exc:

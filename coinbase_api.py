@@ -8,6 +8,8 @@ from config import (
 )
 
 class CoinbaseAPI:
+    def __init__(self):
+        self.session = requests.Session()
     def get_candles(self, series, lookback_hours=24):
         match series:
             case "KXBTC15M":
@@ -19,7 +21,10 @@ class CoinbaseAPI:
             case "KXXRP15M":
                 tag = "XRP"
 
+        #current time in seconds rounded down to nearest minute
         end = int(time.time()) // 60 * 60
+
+        #subtracts current time by lookback hours in seconds (3600 = seconds in an hour)
         start = end - lookback_hours * 3600
         window_start = start
 
@@ -27,6 +32,7 @@ class CoinbaseAPI:
 
         while start < end:
             # Coinbase allows up to 300 candles per request
+            #start + 299 candles * (granularity)
             batch_end = min(start + 299 * 60, end)
 
             start_iso = datetime.fromtimestamp(
@@ -37,7 +43,7 @@ class CoinbaseAPI:
                 batch_end, timezone.utc
             ).isoformat()
 
-            response = requests.get(
+            response = self.session.get(
                 COINBASE_URL + f"/products/{tag}-USD/candles",
                 params={
                     "granularity": 60,
@@ -74,3 +80,41 @@ class CoinbaseAPI:
             [c[4] for c in ordered],
             dtype=float
         )
+
+    def get_imbalance(self,symbol="KXBTC15M", depth=10):
+        match symbol:
+            case "KXBTC15M":
+                tag = "BTC"
+            case "KXETH15M":
+                tag = "ETH"
+            case "KXSOL15M":
+                tag = "SOL"
+            case "KXXRP15M":
+                tag = "XRP"
+        url = f"https://api.exchange.coinbase.com/products/{tag}-USD/book"
+    
+        response = self.session.get(
+            url,
+            params={"level": 2},
+            timeout=10
+        )
+        response.raise_for_status()
+        book = response.json()
+
+        bids = book["bids"][:depth]
+        asks = book["asks"][:depth]
+
+        bid_volume = sum(float(b[1]) for b in bids)
+        ask_volume = sum(float(a[1]) for a in asks)
+
+        total = bid_volume + ask_volume
+
+        return {
+            "symbol": symbol,
+            "bid_volume": bid_volume,
+            "ask_volume": ask_volume,
+            "imbalance": (
+                (bid_volume - ask_volume) / total
+                if total else None
+            )
+        }

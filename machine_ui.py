@@ -25,6 +25,9 @@ class MachineUI:
         ttk.Label(row, text='Market ticker: ').pack(side='left')
         self.ticker_label = ttk.Label(row, text='')
         self.ticker_label.pack(side='left')
+        ttk.Label(row, text='| Time rem: ').pack(side='left')
+        self.minutes_remaining = ttk.Label(row, text='')
+        self.minutes_remaining.pack(side='left')
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='UP ask: ').pack(side='left')
         self.yes_ask_label = ttk.Label(row, text='')
@@ -32,14 +35,39 @@ class MachineUI:
         ttk.Label(row, text='DOWN ask: ').pack(side='left')
         self.no_ask_label = ttk.Label(row, text='')
         self.no_ask_label.pack(side='left')
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
-        ttk.Label(row, text='Spread: ').pack(side='left')
+
         self.spread_label = ttk.Label(row, text='')
         self.spread_label.pack(side='left')
+        #row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        #ttk.Label(row, text='Est fee: ').pack(side='left')
+        self.fee_label = ttk.Label(row, text='')
+        self.fee_label.pack(side='left')
+
+
+        
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='UP edge: ').pack(side='left')
+        self.yes_edge_label = ttk.Label(row, text='')
+        self.yes_edge_label.pack(side='left')
+        ttk.Label(row, text='DOWN edge: ').pack(side='left')
+        self.no_edge_label = ttk.Label(row, text='')
+        self.no_edge_label.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        ttk.Label(row, text='UP k-fraction:').pack(side='left')
+        self.kelly_up_fraction = ttk.Label(row, text='')
+        self.kelly_up_fraction.pack(side='left')
+        ttk.Label(row, text='DOWN k-fraction:').pack(side='left')
+        self.kelly_down_fraction = ttk.Label(row, text='')
+        self.kelly_down_fraction.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        #ttk.Label(row, text='Spread: ').pack(side='left')
         ttk.Label(row, text='OBI: ').pack(side='left')
         self.obi_label = ttk.Label(row, text='')
         self.obi_label.pack(side='left')
+        #row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        #ttk.Label(row, text='OBI: ').pack(side='left')
+       # self.obi_label = ttk.Label(row, text='')
+       # self.obi_label.pack(side='left')
 
     def build_market_metrics(self):
         frame = ttk.LabelFrame(self.panel, text=f'Metrics', padding=10)
@@ -56,7 +84,7 @@ class MachineUI:
         self.strike = ttk.Label(row, text='Strike: ')
         self.strike.pack(side='left')
 
-        row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        #row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='Last 60s benchmark:').pack(side='left')
         self.last_60s_benchmark = ttk.Label(row, text='')
         self.last_60s_benchmark.pack(side='left')
@@ -68,10 +96,22 @@ class MachineUI:
         self.value_difference = ttk.Label(row, text='')
         self.value_difference.pack(side='left')
 
+       # ttk.Label(row, text='Pressure:').pack(side='left')
+        #self.current_pressure = ttk.Label(row, text='')
+       # self.current_pressure.pack(side='left')
+
         row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
         ttk.Label(row, text='Current benchmark:').pack(side='left')
         self.current_benchmark = ttk.Label(row, text='')
         self.current_benchmark.pack(side='left')
+
+       # row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+       # ttk.Label(row, text='OBI:').pack(side='left')
+      #  self.current_cryp_obi = ttk.Label(row, text='')
+       # self.current_cryp_obi.pack(side='left')
+
+        #row = ttk.Frame(frame); row.pack(fill='x', pady=(6, 2))
+        
 
     def build_machine_text_box_ui(self):
         frame = ttk.LabelFrame(self.panel, text='Machine', padding=10)

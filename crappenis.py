@@ -7,14 +7,14 @@ from scipy import stats
 from coinbase_api import (CoinbaseAPI)
 
 class CrapVagina:
-    def __init__(self, series):
+    def __init__(self, series, parent_app):
         self.series = series
 
         self.closes = None
         self.log_returns = None
         self.vol_1m = None
-
-        self.coinbase_api = CoinbaseAPI()
+        self.parent_app = parent_app
+        self.coinbase_api = self.parent_app.coinbase_api
         self._volatility_lock = threading.Lock()
         self._refreshed_at = float("-inf")
 

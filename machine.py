@@ -37,6 +37,8 @@ from crappenis import (
     CrapVagina
 )
 
+from historical_estimator import (HistoricalCoinbaseEstimatorVAGINA)
+
 from machine_ui import (MachineUI)
 
 class Machine:
@@ -52,10 +54,16 @@ class Machine:
         self.last_edge = 0
         self.current_strike = None
 
+        self.current_kalshi_obi = 0
+
+        self.current_market_ticker = ""
+
         self.current_up_estimate = None
         self.current_down_estimate = None
 
         self.last_market_strike_updated = None
+
+        self.current_estimated_fees = 0
 
         self.last_close_time_updated = None
         self.current_close_time = None
@@ -65,12 +73,21 @@ class Machine:
         self.refresh_api_data_thread = threading.Event()
         self.refresh_api_data_running = False
 
+        self.current_yes_ask = 0
+        self.current_no_ask = 0
+        self.current_yes_edge = 0
+        self.current_no_edge = 0
+
+        self.current_spread = 0
+
         self.panel = panel
         self.root = root
         self.parent_app = parent_app
         self.order_file = order_history_path
         self.series_ticker = series_ticker
-        self.win_estimator = WinEstimator(series_ticker)
+        self.win_estimator = WinEstimator(series_ticker, parent_app)
+        self.win_yas_estimator = CrapVagina(series_ticker, parent_app)
+        self.vagina_estimator = HistoricalCoinbaseEstimatorVAGINA(series_ticker)
 
         self.refresh_socket_data_thread = threading.Event()
         self.refresh_socket_data_running = False
@@ -81,6 +98,9 @@ class Machine:
         self.briar_recorder_3 = BriarRecorder(self.parent_app)
         self.briar_recorder_4 = BriarRecorder(self.parent_app)
         self.briar_recorder_5 = BriarRecorder(self.parent_app)
+        self.briar_recorder_6 = BriarRecorder(self.parent_app)
+        self.briar_recorder_7 = BriarRecorder(self.parent_app)
+        self.briar_recorder_8 = BriarRecorder(self.parent_app)
 
         self.kelly_fraction = ""
         self.minimum_balance = 0
@@ -98,6 +118,7 @@ class Machine:
         self.extension_e = False
         self.extension_f = False
         self.extension_g = False 
+        self.extension_h = False
         self.time_in_force = ""
         self.kalshi_socket = None
         self.coinbase_socket = None
@@ -119,6 +140,7 @@ class Machine:
         data = self.kalshi_socket.market_tickers[self.series_ticker]
         data2 = self.kalshi_socket.crypto_benchmarks[self.series_ticker]
         market_ticker = data["market_ticker"]
+        self.current_market_ticker = market_ticker
         self.ui.ticker_label.config(text=f'{market_ticker}')
 
         yes_bid = data["yes_bid_dollars"]
@@ -127,22 +149,28 @@ class Machine:
         if yes_bid:
             yes_bid = Decimal(yes_bid)
             no_ask = 1 - yes_bid 
+            self.current_no_ask = no_ask
             self.ui.no_ask_label.config(text=f'${Decimal(no_ask):.2f}')
 
             lowest_no_ask = 1 - yes_bid
             if yes_ask:
                 spread = lowest_no_ask - (1 - Decimal(yes_ask))
-            self.ui.spread_label.config(text=f'{spread}')
+                self.current_spread = spread
+            self.ui.spread_label.config(text=f'+ {spread} spr')
             
         if yes_ask:
             yes_ask = Decimal(yes_ask)
+
             self.ui.yes_ask_label.config(text=f'${Decimal(yes_ask):.2f}')
-            
+            self.current_yes_ask = yes_ask
+            self.current_estimated_fees = self.estimate_fees_per_single_contract(yes_ask)
+            self.ui.fee_label.config(text=f'+ {self.current_estimated_fees:.2f} fee')
             no_bid = 1 - yes_ask
             lowest_yes_ask = 1 - no_bid
             if yes_bid:
                 spread = lowest_yes_ask - (yes_bid)
-            self.ui.spread_label.config(text=f'{spread:.2f}')
+                self.current_spread = spread
+            self.ui.spread_label.config(text=f'+ {spread:.2f} spr')
 
         if no_ask and yes_ask:
             diff = yes_ask - no_ask
@@ -233,8 +261,9 @@ class Machine:
             continue
 
     def refresh_api_data(self):
-        data = self.kalshi_socket.market_tickers[self.series_ticker]
-        market_ticker = data["market_ticker"]
+        #data = self.kalshi_socket.market_tickers[self.series_ticker]
+        market_ticker = self.current_market_ticker
+        #data["market_ticker"]
 
         if self.last_market_strike_updated is not None:
             if market_ticker != self.last_market_strike_updated:
@@ -247,8 +276,8 @@ class Machine:
                     else:
                         self.ui.strike.config(text='Strike:')
                         self.current_strike = None
-                except Exception:
-                    return
+                except Exception as exc:
+                    print(str(exc))
         else:
             try:
                 strike = self.parent_app.api.market(market_ticker).get("floor_strike")
@@ -259,8 +288,8 @@ class Machine:
                 else:
                     self.ui.strike.config(text='Strike:')
                     self.current_strike = None
-            except Exception:
-                return
+            except Exception as exc:
+                    print(str(exc))
 
 
         if self.last_close_time_updated is not None:
@@ -275,8 +304,8 @@ class Machine:
                         self.last_close_time_updated = market_ticker
                     else:
                         self.current_close_time = None
-                except Exception:
-                    return
+                except Exception as exc:
+                    print(str(exc))
         else:
             try:
                 market_data = self.parent_app.api.market(market_ticker)
@@ -288,24 +317,58 @@ class Machine:
                     self.last_close_time_updated = market_ticker
                 else:
                     self.current_close_time = None
-            except Exception:
-                return
+            except Exception as exc:
+                    print(str(exc))
 
         if self.current_close_time is not None:
             current_time = datetime.now(timezone.utc)
             minutes_remaining = max(0, (self.current_close_time - current_time).total_seconds() / 60)
+            #
+            self.ui.minutes_remaining.config(text=f'{minutes_remaining:.2f}')
         try:
             up_estimate, down_estimate = self.get_win_estimates(self.estimation_method,self.series_ticker,minutes_remaining)
             self.current_up_estimate = up_estimate
             self.current_down_estimate = down_estimate
-        except Exception:
-            return
+            self.ui.up_estimated_chance.config(text=f'{up_estimate*100:.2f}%')
+            self.ui.down_estimated_chance.config(text=f'{down_estimate*100:.2f}%')
+    
+            diff = up_estimate - down_estimate
+    
+            if (diff > 0):
+                self.ui.up_estimated_chance.config(foreground="green")
+                self.ui.down_estimated_chance.config(foreground="red")
+            else:
+                self.ui.up_estimated_chance.config(foreground="red")
+                self.ui.down_estimated_chance.config(foreground="green")
+
+           # print("wa")
+            up_edge, down_edge = self.get_edges(up_estimate, down_estimate, self.current_yes_ask, self.current_no_ask)
+          #  print("fjj")
+            self.current_yes_edge = up_edge
+            self.current_no_edge = down_edge
+            self.ui.yes_edge_label.config(text=f'{up_edge:.2f}')
+            self.ui.no_edge_label.config(text=f'{down_edge:.2f}')
+
+            up_frac, down_frac = self.get_kelly_fractions(self.current_yes_ask, self.current_no_ask, up_estimate, down_estimate)
+            self.ui.kelly_up_fraction.config(text=f'{up_frac*100:.2f}%')
+            self.ui.kelly_down_fraction.config(text=f'{down_frac*100:.2f}%')
+        except Exception as exc:
+            print(str(exc))
 
         try:
             obi = self.parent_app.api.get_obi(market_ticker)
+            self.current_kalshi_obi = Decimal(obi)
             self.ui.obi_label.config(text=f'{obi:.4f}')
-        except Exception:
-            return
+        except Exception as exc:
+            print(str(exc))
+        #try:
+           #print("fjke")
+           #cryp_obi = self.parent_app.coinbase_api.get_imbalance(self.series_ticker)
+           # cryp_obi = cryp_obi['imbalance']
+            #print("f")
+           # self.ui.current_cryp_obi.config(text=f'{cryp_obi:.4f}')
+        #except Exception:
+        #    return
 
     def set_sockets(self, kalshi, coinbase):
         self.kalshi_socket = kalshi
@@ -344,6 +407,7 @@ class Machine:
         self.extension_e = params.extension_e
         self.extension_f = params.extension_f
         self.extension_g = params.extension_g
+        self.extension_h = params.extension_h
         self.time_in_force = params.time_in_force
 
     def run_worker(self, job, success, error=None):
@@ -438,12 +502,13 @@ class Machine:
             if Decimal(self.parent_app.balance) <= maximum_balance:
                 raise Exception("Minimum balance exceeded.")
 
-            self.write_to_machine(f'Intent: {intent}')
+            self.ui.write_to_machine(f'Intent: {intent}')
 
             if intent == INTEND_BUY:
                 try:
                     data = self.kalshi_socket.market_tickers[self.series_ticker]
-                    market_ticker = data["market_ticker"]
+                    market_ticker = self.current_market_ticker
+
                     self.verify_market_positions(api,market_ticker,intent)
                     close_time = self.current_close_time
 
@@ -459,18 +524,29 @@ class Machine:
    
                     up_estimate, down_estimate = self.current_up_estimate, self.current_down_estimate
                     self.ui.write_to_machine(f'UP estimate: {(up_estimate*100):.2f}%; DOWN estimate {(down_estimate*100):.2f}%')
+
                     yes_ask = Decimal(str(data["yes_ask_dollars"]))
                     no_ask = 1 - Decimal(str(data["yes_bid_dollars"]))
+
+                    #up_edge, down_edge = self.get_edges(up_estimate, down_estimate, yes_ask, no_ask)
+                    up_edge = self.current_yes_edge
+                    down_edge = self.current_no_edge
+                    self.ui.write_to_machine(f'UP edge: {(up_edge):.2f}; DOWN edge {(down_edge):.2f}')
+
                     up_wager, down_wager = self.get_wagers_in_dollars(yes_ask,no_ask,up_estimate,down_estimate,balance,multiplier,minutes_remaining)
+
                     self.ui.write_to_machine(f'UP price: ${(yes_ask):.2f}; DOWN price ${(no_ask):.2f}')
 
                     wager, limit, side, estimate, edge = self.select_preferred_side(up_wager,down_wager,yes_ask,no_ask, up_estimate, down_estimate)
                     count, limit = self.get_contract_count(wager, limit)
                     limit = limit.quantize(Decimal("0.01"))
+
                     if limit < 0.01 or limit > 0.98:
+                       # self.ui.write_to_machin
                         continue
+
                     self.check_edge(count,limit,estimate,edge_minimum)
-                    self.extension_b_func(minutes_remaining,limit)
+                    #self.extension_b_func(minutes_remaining,limit)
                     self.extension_d_func(limit)
                     self.verify_index_balance(api, market_ticker, count * limit)
                     fill_count = self.attempt_order(api, side, limit, market_ticker, count, intent, False, time_in_force)
@@ -490,7 +566,8 @@ class Machine:
                 try:
                     side, market_ticker = self.load_program_order_history()
                     data = self.kalshi_socket.market_tickers[self.series_ticker]
-                    market_ticker = data["market_ticker"]
+                    #market_ticker = data["market_ticker"]
+                    market_ticker = self.current_market_ticker
                     self.verify_market_positions(api,market_ticker,intent)
                     market_data = self.parent_app.api.market(market_ticker)
                     close_time = datetime.fromisoformat(
@@ -507,7 +584,7 @@ class Machine:
                     estimate = up_estimate if side == SIDE_UP else down_estimate
                     bid = yes_bid if side == SIDE_UP else no_bid
                     if self.extension_e == True:
-                        self.extension_e_func(bid, minutes_remaining)
+                        self.extension_e_func(bid)
                     else:
                         self.review_bid(take_profit_percentage, stop_loss_percentage, bid)
                     fill_count = self.attempt_order(api, side, bid, market_ticker, count, intent, True, IMMEDIATE_OR_CANCEL)
@@ -515,7 +592,7 @@ class Machine:
                     self.ui.write_to_machine(f'restarting on {intent}.')
                     intent = INTEND_BUY
                     self.ui.force_sell_button.configure(state='disabled')
-                    self.ui.clear_program_order_display()
+                    #self.ui.clear_program_order_display()
                     continue
                 except MonitorStateError:
                     intent = INTEND_BUY
@@ -581,20 +658,21 @@ class Machine:
         current_price = Decimal(str(data['price']))
 
         if (estimation_method == LOGONORMAL):
-            estimator = WinEstimator(series_ticker)
+            estimator = self.win_estimator
             up_log = estimator.prob_above_lognormal(minutes_to_close,strike,current_price)
             up_win_estimate = up_log
         elif (estimation_method == EMPIRICAL):
-            estimator = WinEstimator(series_ticker)
+            estimator = self.win_estimator
             up_emp =  estimator.prob_above_empirical(minutes_to_close,strike,current_price)
             up_win_estimate = up_emp
         elif (estimation_method == ABLITERATION_T):
-            estimator = WinEstimator(series_ticker)
+            estimator = self.win_estimator
             up_t = estimator.prob_above_t_mc(strike,current_price,minutes_to_close)
             up_win_estimate = up_t
         elif (estimation_method == MIX):
-            estimator = WinEstimator(series_ticker)
-            estimator2 = CrapVagina(series_ticker)
+            estimator = self.win_estimator
+            estimator2 = self.win_yas_estimator
+            #CrapVagina(series_ticker)
             up_log = estimator.prob_above_lognormal(minutes_to_close,strike,current_price)
             up_emp =  estimator.prob_above_empirical(minutes_to_close,strike,current_price)
             up_t = estimator.prob_above_t_mc(strike,current_price,minutes_to_close)
@@ -603,24 +681,41 @@ class Machine:
                 close_time=self.current_close_time.timestamp(),
                 benchmark=self.kalshi_socket.crypto_benchmarks[series_ticker],
             )
-            up_mix = 0.25 * (up_log) + 0.25 * (up_emp) + 0.25 * (up_t) + 0.25 * (up_wha)
-            up_win_estimate = up_mix
-
+            up_vag = self.vagina_estimator.get_probability(series_ticker, current_price, strike, minutes_to_close)
+            print(up_vag)
+            up_vag = float(up_vag)
+            up_meow = estimator.prob_above_t_mc_v2(strike,current_price,minutes_to_close)
+            jump = estimator.prob_above_jump_diffusion(minutes_to_close, strike, current_price)
+            up_meow = float(up_meow)
+            up_vag = float(up_vag)
+            up_mix = 0.1428 * (up_log) + 0.1428 * (up_emp) + 0.1428 * (up_t) + 0.1428 * (up_wha) + 0.1428 * (up_meow) + 0.1428 * (up_vag) + 0.1428 * (jump)
+            
+            
             data = self.kalshi_socket.market_tickers[self.series_ticker]
-            market_ticker = data["market_ticker"]
+            #market_ticker = data["market_ticker"]
+            market_ticker = self.current_market_ticker
 
+            
             if up_log:
-                self.briar_recorder.append_to_list(up_win_estimate, market_ticker, LOGONORMAL)
+                self.briar_recorder.append_to_list(up_log, market_ticker, LOGONORMAL)
             if up_emp:
-                self.briar_recorder_2.append_to_list(up_win_estimate, market_ticker, EMPIRICAL)
+                self.briar_recorder_2.append_to_list(up_emp, market_ticker, EMPIRICAL)
             if up_t:
-                self.briar_recorder_3.append_to_list(up_win_estimate, market_ticker, ABLITERATION_T)
+                self.briar_recorder_3.append_to_list(up_t, market_ticker, ABLITERATION_T)
             if up_wha:
-                self.briar_recorder_4.append_to_list(up_win_estimate, market_ticker, WHATEVERTHISIS)
+                self.briar_recorder_4.append_to_list(up_wha, market_ticker, WHATEVERTHISIS)
             if up_mix:
-                self.briar_recorder_5.append_to_list(up_win_estimate, market_ticker, MIX)
+                self.briar_recorder_5.append_to_list(up_mix, market_ticker, MIX)
+            if up_vag:
+                self.briar_recorder_6.append_to_list(up_vag, market_ticker, "VAGINA")
+            if up_meow:
+                self.briar_recorder_7.append_to_list(up_meow, market_ticker, "ALBTV2")
+            if jump:
+                self.briar_recorder_8.append_to_list(jump, market_ticker, "JUMP")
+
+            up_win_estimate = up_mix
         else:
-            estimator = CrapVagina(series_ticker)
+            estimator = self.win_yas_estimator
             up_win_estimate = estimator.prob_above_settlement(
                 strike=self.current_strike,
                 close_time=self.current_close_time.timestamp(),
@@ -628,27 +723,23 @@ class Machine:
             )
 
         down_win_estimate = 1 - up_win_estimate
-        self.ui.up_estimated_chance.config(text=f'{up_win_estimate*100:.2f}%')
-        self.ui.down_estimated_chance.config(text=f'{down_win_estimate*100:.2f}%')
-
-        diff = up_win_estimate - down_win_estimate
-
-        if (diff > 0):
-            self.ui.up_estimated_chance.config(foreground="green")
-            self.ui.down_estimated_chance.config(foreground="red")
-        else:
-            self.ui.up_estimated_chance.config(foreground="red")
-            self.ui.down_estimated_chance.config(foreground="green")
         return up_win_estimate, down_win_estimate
 
+    def get_kelly_fractions(self, up_price, down_price, up_estimate, down_estimate):
+        kelly_calculator = KellyCalculator()
+        kelly_up_frac = kelly_calculator.get_kelly_fraction(up_estimate, up_price, self.current_estimated_fees+ self.current_spread)
+        kelly_down_frac = kelly_calculator.get_kelly_fraction(down_estimate, down_price, self.current_estimated_fees+ self.current_spread)
+        return kelly_up_frac, kelly_down_frac
+        
     def get_wagers_in_dollars(self, up_price, down_price, up_estimate, down_estimate, balance, multiplier,minutes_remaining):
         kelly_calculator = KellyCalculator()
+        
         if minutes_remaining <= 5 and self.extension_g == True:
             bankroll = balance / float(4)
         else: 
             bankroll = balance
-        kelly_up_wager = kelly_calculator.calculate(up_estimate, up_price, bankroll, multiplier)
-        kelly_down_wager = kelly_calculator.calculate(down_estimate, down_price, bankroll, multiplier)
+        kelly_up_wager = kelly_calculator.calculate(up_estimate, up_price, bankroll, multiplier, self.current_estimated_fees)
+        kelly_down_wager = kelly_calculator.calculate(down_estimate, down_price, bankroll, multiplier, self.current_estimated_fees)
 
         self.ui.write_to_machine(f'UP wager: ${kelly_up_wager:.2f}; DOWN wager: ${kelly_down_wager:.2f}')
         return kelly_up_wager, kelly_down_wager
@@ -674,20 +765,56 @@ class Machine:
 
         self.ui.write_to_machine(f"Edge {edge:.2f} >= edge_minimum {edge_minimum:.2f}")
 
-    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, up_estimate, down_estimate):
-        up_edge = Decimal(up_estimate) - up_price
-        down_edge = Decimal(down_estimate) - down_price
+    def get_edges(self, up_estimate, down_estimate, yes_ask, no_ask):
+        up_edge = Decimal(up_estimate) - (Decimal(yes_ask) + Decimal(self.current_estimated_fees + self.current_spread))
+        down_edge = Decimal(down_estimate) - (Decimal(no_ask) + Decimal(self.current_estimated_fees + self.current_spread))
 
-        if (up_edge >= down_edge) and (up_edge > 0):
+        return up_edge, down_edge
+
+    def select_preferred_side(self, kelly_up_wager, kelly_down_wager, up_price, down_price, up_estimate, down_estimate):
+        if self.extension_b == True:
+            if (Decimal(up_estimate) > Decimal(down_estimate)):
+                up_edge = Decimal(up_estimate) - up_price
+                if self.current_kalshi_obi < 0.1 and self.extension_h == True:
+                    raise ValueError("Unaligned OBI")
+                if up_price:
+                    self.ui.write_to_machine(f'Wager: ${kelly_up_wager:.2f}; Limit: ${(up_price):.2f}; Side: {SIDE_UP}')
+                return Decimal(self.minimum_balance), up_price, SIDE_UP, up_estimate, up_edge
+            else:
+                down_edge = Decimal(down_estimate) - down_price
+                if self.current_kalshi_obi > -0.1 and self.extension_h == True:
+                    raise ValueError("Unaligned OBI")
+                if down_price:
+                    self.ui.write_to_machine(f'Wager: ${kelly_down_wager:.2f}; Limit: ${(down_price):.2f}; Side: {SIDE_DOWN}')
+                return Decimal(self.minimum_balance), down_price, SIDE_DOWN, down_estimate, down_edge
+        else:
+            up_edge = Decimal(up_estimate) - up_price
+            down_edge = Decimal(down_estimate) - down_price
+
+            if (up_edge >= down_edge) and (up_edge > 0):
+                if (Decimal(up_estimate) > Decimal(down_estimate)):
+                    if self.current_kalshi_obi < 0.1 and self.extension_h == True:
+                        raise ValueError("Unaligned OBI")
+                else:
+                    if (Decimal(down_estimate) > Decimal(up_estimate)):
+                        if self.current_kalshi_obi > -0.1 and self.extension_h == True:
+                            raise ValueError("Unaligned OBI")
                 if up_price:
                     self.ui.write_to_machine(f'Wager: ${kelly_up_wager:.2f}; Limit: ${(up_price):.2f}; Side: {SIDE_UP}')
                 return kelly_up_wager, up_price, SIDE_UP, up_estimate, up_edge
-        elif (down_edge > up_edge) and (down_edge > 0):
+            elif (down_edge > up_edge) and (down_edge > 0):
+                if (Decimal(up_estimate) > Decimal(down_estimate)):
+                    if self.current_kalshi_obi < 0 and self.extension_h == True:
+                        raise ValueError("Unaligned OBI")
+                else:
+                    if (Decimal(down_estimate) > Decimal(up_estimate)):
+                        if self.current_kalshi_obi > 0 and self.extension_h == True:
+                            raise ValueError("Unaligned OBI")
                 if down_price:
                     self.ui.write_to_machine(f'Wager: ${kelly_down_wager:.2f}; Limit: ${(down_price):.2f}; Side: {SIDE_DOWN}')
                 return kelly_down_wager, down_price, SIDE_DOWN, down_estimate, down_edge
-        else:
-            raise Exception('No edge.')
+            else:
+                raise Exception('No edge.')
 
     def get_contract_count(self, selected_wager, selected_price):
         wager = Decimal(selected_wager)
@@ -751,6 +878,14 @@ class Machine:
             self.ui.write_to_machine("Balance verified.")
         return
 
+    def estimate_fees_per_single_contract(self, up_price):
+        fees = float(0.07) * float(up_price) * (float(1) - float(up_price))
+        fees = Decimal(str(fees)).quantize(
+                    Decimal('0.01'), rounding=ROUND_UP
+                )
+
+        return fees
+
     def calculate_fees(self, count, contract_price):
         fee = float(0.07) * float(count) * float(contract_price) * (float(1) - float(contract_price))
         return fee
@@ -764,7 +899,7 @@ class Machine:
             raise Exception("GOOD TILL CANCELLED order already made. Waiting.")
         
         if intent == INTEND_SELL:
-            side = "down" if selected_side == "up" else "down"
+            side = "down" if selected_side == "up" else "up"
             limit = Decimal("1") - limit
             if self.last_order_market_ticker != market_ticker:
                 raise Exception("Invalid order.")

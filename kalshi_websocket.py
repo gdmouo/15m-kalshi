@@ -3,6 +3,7 @@ import threading
 import base64
 import json
 import time
+import traceback
 from tkinter import messagebox
 import websockets
 from cryptography.hazmat.primitives import serialization, hashes
@@ -147,10 +148,38 @@ class KalshiWebSocket:
                 case "KXXRP15M":
                     indices.append("XRPUSD_RTI")
 
-        async with websockets.connect(ws_url, additional_headers=ws_headers) as websocket:
-            await self.subscribe_to_ticker(websocket)
-            await self.subscribe_to_benchmarks(websocket, indices)
+        async with websockets.connect(
+            ws_url,
+            additional_headers=ws_headers,
+            ping_interval=20,
+            ping_timeout=30,
+        ) as websocket:
 
-            async for message in websocket:
-                await self.process_message(message)
+            print("CONNECTED", flush=True)
+
+            await self.subscribe_to_ticker(websocket)
+            print("TICKER SUBSCRIPTION SENT", flush=True)
+
+            await self.subscribe_to_benchmarks(websocket, indices)
+            print("BENCHMARK SUBSCRIPTION SENT", indices, flush=True)
+
+            while True:
+                try:
+                    message = await asyncio.wait_for(
+                        websocket.recv(),
+                        timeout=15
+                    )
+                except asyncio.TimeoutError:
+                    print("NO DATA FOR 15 SECONDS", flush=True)
+                    continue
+                except Exception as e:
+                    print("WEBSOCKET ERROR:", repr(e), flush=True)
+                    raise
+
+                print("RAW:", message, flush=True)
+
+                try:
+                    await self.process_message(message)
+                except Exception:
+                    traceback.print_exc()
 
