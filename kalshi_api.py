@@ -7,15 +7,15 @@ from urllib.parse import urlparse, urlencode
 from decimal import Decimal
 import datetime as dt
 import time
-from statistics import mean
 
 from config import (
     DEMO_URL,
     PRODUCTION_URL,
     SIDE_UP,
+    GOOD_TILL_CANCELED
 )
 
-class KalshiAPI:
+class API:
     def __init__(self, key_id, private_key_path, environment):
         if not key_id or not private_key_path:
             raise ValueError('Enter your Kalshi API Key ID and PEM path.')
@@ -114,30 +114,12 @@ class KalshiAPI:
                 return result
         raise RuntimeError('Pagination limit exceeded; cannot safely verify exchange history.')
 
-    def executable_bid(self, ticker, side, count):
+    def executable_bid(self, ticker, side):
         data = self.get('/markets/' + ticker + '/orderbook')
         book = data.get('orderbook_fp', {})
         rows = book.get('yes_dollars' if side == SIDE_UP else 'no_dollars', [])
         if not rows:
             return None, Decimal('0')
         price = max(Decimal(str(row[0])) for row in rows)
-        average = mean(Decimal(str(row[0])) for row in rows if abs(Decimal(price)-Decimal(str(row[0]))) <= 0.05)
         qty = sum((Decimal(str(row[1])) for row in rows if Decimal(str(row[0])) == price), Decimal('0'))
         return price, qty
-
-    def get_obi(self, ticker):
-            data = self.get('/markets/' + ticker + '/orderbook')
-            book = data.get('orderbook_fp', {})
-    
-            yes_rows = book.get('yes_dollars', [])
-            no_rows = book.get('no_dollars', [])
-    
-            if not yes_rows or not no_rows:
-                return Decimal('0')
-            
-            yes_qty = sum((Decimal(str(row[1])) for row in yes_rows))
-            no_qty = sum((Decimal(str(row[1])) for row in no_rows))
-    
-            obi = (yes_qty - no_qty)/(yes_qty + no_qty)
-    
-            return obi

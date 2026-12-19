@@ -1,109 +1,265 @@
 import numpy as np
+from datetime import datetime, timezone
+import re
+from websockets.sync.client import connect
+import json
+import time
+import requests
 from scipy import stats
-from coinbase_api import (CoinbaseAPI)
+
+from config import (
+    COINBASE_URL
+)
 
 class WinEstimator:
-    def __init__(self, series):
+    def __init__(self, kalshi_api, series):
+        self.kalshi = kalshi_api
+        self.session = requests.Session()
         self.series = series
+
+        self.strike = None
+        self.current_price = None
+        self.market_id = None
+        self.close_time = None
+        self.yes_bid = None
+        self.yes_ask = None
 
         self.closes = None
         self.log_returns = None
         self.vol_1m = None
 
-        self.coinbase_api = CoinbaseAPI()
+        if self.series == "KXBTC15M":
+            self.tag = "BTC"
+        elif self.series == "KXETH15M":
+            self.tag = "ETH"
+        elif self.series == "KXSOL15M":
+            self.tag = "SOL"
+        elif self.series == "KXXRP15M":
+            self.tag = "XRP"
+        elif self.series == "KXDOGE15M":
+            self.tag = "DOGE"
+        elif self.series == "KXZEC15M":
+            self.tag = "ZEC"
+        elif self.series == "KXNEAR15M":
+            self.tag = "NEAR"
+        elif self.series == "KXHYPE15M":
+            self.tag = "HYPE"
 
-    #def run_volatility(self):
-    #def run_
+        self.refresh_market()
+        self.refresh_spot()
+        self.refresh_volatility()
 
-    #statistical price path
-    #volatility
-    #historical 
-    #simulation
+    def refresh_market(self):
+        markets = self.kalshi.markets(self.series)["markets"]
+        now = datetime.now(timezone.utc)
+
+        active = []
+
+        for m in markets:
+            if m.get("status") != "active":
+                continue
+
+            opens = datetime.fromisoformat(
+                m["open_time"].replace("Z", "+00:00")
+            )
+
+            closes = datetime.fromisoformat(
+                m["close_time"].replace("Z", "+00:00")
+            )
+
+            if opens <= now < closes:
+                active.append(m)
+
+        if not active:
+            raise RuntimeError("No active market found")
+
+        m = min(active, key=lambda x: x["close_time"])
+        strike = m.get("floor_strike")
+
+        if strike is None:
+            subtitle = m.get("yes_sub_title", "")
+
+            match = re.search(
+                r"Target price:\s*\$?([\d,]+(?:\.\d+)?)",
+                subtitle
+            )
+
+            if match:
+                strike = float(
+                    match.group(1).replace(",", "")
+                )
+
+        if strike is None:
+            raise RuntimeError("Strike not published yet")
+
+        self.strike = float(strike)
+        self.market_id = m["ticker"]
+
+        self.close_time = datetime.fromisoformat(
+            m["close_time"].replace("Z", "+00:00")
+        )
+
+        bid = m.get("yes_bid_dollars")
+        ask = m.get("yes_ask_dollars")
+
+        self.yes_bid = float(bid) if bid is not None else None
+        self.yes_ask = float(ask) if ask is not None else None
+
+    def get_current_price(self):
+        url = "wss://ws-feed.exchange.coinbase.com"
+
+        with connect(url, open_timeout=5) as ws:
+
+            ws.send(json.dumps({
+                "type": "subscribe",
+                "product_ids": [f"{self.tag}-USD"],
+                "channels": ["ticker"]
+            }))
+
+            deadline = time.monotonic() + 10
+
+            while time.monotonic() < deadline:
+                data = json.loads(ws.recv(timeout=5))
+
+                if data.get("type") == "ticker":
+                    return float(data["price"])
+
+            raise TimeoutError("No ticker received")
+
+    def refresh_spot(self):
+        self.current_price = self.get_current_price()
+
+    def get_candles(self, lookback_hours=24):
+
+        end = int(time.time()) // 60 * 60
+        start = end - lookback_hours * 3600
+
+        candles = {}
+
+        while start < end:
+
+            # Coinbase allows up to 300 candles per request
+            batch_end = min(start + 299 * 60, end)
+
+            start_iso = datetime.fromtimestamp(
+                start, timezone.utc
+            ).isoformat()
+
+            end_iso = datetime.fromtimestamp(
+                batch_end, timezone.utc
+            ).isoformat()
+
+            response = self.session.get(
+                COINBASE_URL + f"/products/{self.tag}-USD/candles",
+                params={
+                    "granularity": 60,
+                    "start": start_iso,
+                    "end": end_iso
+                },
+                timeout=15
+            )
+
+            response.raise_for_status()
+
+            for candle in response.json():
+                timestamp = candle[0]
+
+                # Exclude unfinished candles
+                if start <= timestamp < batch_end:
+                    candles[timestamp] = candle
+
+            start = batch_end
+            time.sleep(0.15)
+
+        ordered = sorted(candles.values(), key=lambda c: c[0])
+
+        if len(ordered) < 30:
+            raise RuntimeError("Not enough historical candles")
+
+        timestamps = np.array([c[0] for c in ordered])
+
+        if np.any(np.diff(timestamps) != 60):
+            raise RuntimeError("Missing historical candles")
+
+        return np.array(
+            [c[4] for c in ordered],
+            dtype=float
+        )
 
     def refresh_volatility(self):
-        self.closes = self.coinbase_api.get_candles(self.series, lookback_hours=24)
-        #candles
+
+        self.closes = self.get_candles(lookback_hours=24)
 
         self.log_returns = np.diff(
             np.log(self.closes)
         )
 
-        lam = 0.94
-        weights = lam ** np.arange(len(self.log_returns))[::-1]
-        self.vol_1m = np.sqrt(np.sum(weights * self.log_returns**2) / np.sum(weights))
+        recent_returns = self.log_returns[-60:]
+
+        self.vol_1m = np.std(
+            recent_returns,
+            ddof=1
+        )
 
         if not np.isfinite(self.vol_1m) or self.vol_1m <= 0:
             raise RuntimeError("Invalid volatility")
 
-    def prob_above_t_mc(self, strike, current_price, minutes_to_close, n_sims=200_000):
-        self.refresh_volatility()
-        minutes = float(minutes_to_close)
-        stwike = float(strike)
-        cuwwent_pwice = float(current_price)
+    def realized_vol_15m(self):
+        return self.vol_1m * np.sqrt(15)
 
-        #minutes, spot, strike
-        #log returns
+    def seconds_to_close(self):
 
-        if minutes <= 0:
-            raise RuntimeError("Market has closed")
+        now = datetime.now(timezone.utc)
 
-        steps = int(np.ceil(minutes))
+        return max(
+            (self.close_time - now).total_seconds(),
+            0
+        )
 
-        threshold = np.log(stwike / cuwwent_pwice)
+    def minutes_to_close(self):
+        return self.seconds_to_close() / 60
 
-        df, _, _ = stats.t.fit(self.log_returns)
+    # --------------------------------------------------------
+    # Normal distribution of log returns
+    # Terminal spot approximation
+    # --------------------------------------------------------
 
-        if df <= 2:
-            df = 2.5
+    def prob_above_lognormal(self):
 
-        rng = np.random.default_rng()
-        z = rng.standard_t(df, size=(n_sims, steps)) / np.sqrt(df / (df - 2))
-
-        total_log_ret = (self.vol_1m * z).sum(axis=1)
-
-        return float(np.mean(total_log_ret >= threshold))
-
-    def prob_above_lognormal(self, minutes_to_close, strike, current_price):
-        self.refresh_volatility()
-        minutes = float(minutes_to_close)
-        stwike = float(strike)
-        cuwwent_pwice = float(current_price)
+        minutes = self.minutes_to_close()
 
         if minutes <= 0:
             raise RuntimeError("Market has closed")
 
         threshold = np.log(
-            stwike / cuwwent_pwice
+            self.strike / self.current_price
         )
 
         sigma = self.vol_1m * np.sqrt(minutes)
 
-        self.mu_1m = np.mean(self.log_returns)
-        mu = self.mu_1m * minutes
-        
-        sigma = self.vol_1m * np.sqrt(minutes)
-
-        drift = float(
+        return float(
             stats.norm.sf(
-                (threshold - mu) / sigma
+                threshold,
+                loc=0,
+                scale=sigma
             )
         )
 
-        return drift
+    # --------------------------------------------------------
+    # Empirical probability using historical returns
+    # --------------------------------------------------------
 
-    def prob_above_empirical(self, minutes_to_close, strike, current_price):
-        self.refresh_volatility()
-        minutes = float(minutes_to_close)
-        stwike = float(strike)
-        cuwwent_pwice = float(current_price)
+    def prob_above_empirical(self):
 
-        if minutes <= 0:
+        minutes = self.minutes_to_close()
+
+        if minutes < 1:
             return None
 
         horizon = max(1, round(minutes))
 
         move_needed = np.log(
-            stwike / cuwwent_pwice
+            self.strike / self.current_price
         )
 
         rolling_returns = np.convolve(
@@ -115,3 +271,54 @@ class WinEstimator:
         return float(
             np.mean(rolling_returns >= move_needed)
         )
+
+    def report(self):
+
+        p_yes = self.prob_above_lognormal()
+        p_no = 1 - p_yes
+
+        empirical = self.prob_above_empirical()
+
+        print("=" * 50)
+        print(f"Market:        {self.market_id}")
+        print(f"Spot:          ${self.current_price:,.2f}")
+        print(f"Strike:        ${self.strike:,.2f}")
+        print(f"Seconds left:  {self.seconds_to_close():.1f}")
+
+        print(
+            f"Distance:      "
+            f"${self.current_price - self.strike:+,.2f}"
+        )
+
+        print(f"1m volatility: {self.vol_1m:.4%}")
+        print(f"15m volatility:{self.realized_vol_15m():.4%}")
+
+        print("-" * 50)
+
+        print(f"Model P(YES):  {(p_yes*100):.2f}")
+        print(f"Model P(NO):   {(p_no*100):.2f}")
+
+        if empirical is not None:
+            print(f"Empirical YES: {(empirical*100):.2f}")
+            print(f"Empirical NO: {((1 - empirical)*100):.2f}")
+
+        print(f"YES fair value: {p_yes * 100:.2f} cents")
+        print(f"NO fair value:  {p_no * 100:.2f} cents")
+
+        if (
+            self.yes_bid is not None
+            and self.yes_ask is not None
+            and 0 < self.yes_bid <= self.yes_ask < 1
+        ):
+
+            mid = (self.yes_bid + self.yes_ask) / 2
+
+            print(f"Kalshi midpoint: {mid:.2%}")
+            print(f"Kalshi YES ask:  {self.yes_ask:.2%}")
+
+            edge = p_yes - self.yes_ask
+
+            print(f"Gross YES edge:  {edge * 100:+.2f} cents")
+
+        if self.seconds_to_close() <= 60:
+            print("WARNING: Final settlement averaging window")

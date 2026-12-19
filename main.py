@@ -1,13 +1,14 @@
 import tkinter as tk
 
 from app import (
-    App
+    LoopApp
 )
 
 def main():
     root = tk.Tk()
-    App(root)
+    LoopApp(root)
     root.mainloop()
 
+
 if __name__ == "__main__":
-    main()  
+    main()
